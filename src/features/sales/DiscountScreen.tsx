@@ -3,7 +3,9 @@ import { useState } from 'react';
 import { ScrollView, StyleSheet, View } from 'react-native';
 import { money, parseQty, percentInput } from '@/core/format';
 import { C, Card, ChipGroup, MoneyField, SheetHeader, TextField, Txt } from '@/ui';
+import { useShippingFeeHistory } from './api';
 import { cartTotals } from './cart';
+import { ShippingFeeHistoryCard, type ShippingFeeHistoryState } from './components';
 import { useSalePerms } from './perms';
 import { useScopedCart } from './scope';
 import type { Discount } from './totals';
@@ -14,12 +16,15 @@ export function DiscountView({
   initialDiscount,
   initialShipping,
   canDiscount,
+  shippingHistory,
   onSave,
 }: {
   subtotal: number;
   initialDiscount: Discount;
   initialShipping: number;
   canDiscount: boolean;
+  /** Không truyền = ẩn (chưa chọn khách hoặc không có quyền xem khách hàng). */
+  shippingHistory?: ShippingFeeHistoryState;
   onSave: (d: Discount, shipping: number) => void;
 }) {
   const [d, setD] = useState(initialDiscount);
@@ -80,6 +85,8 @@ export function DiscountView({
 
         <MoneyField label="Phí giao hàng" value={shipping} onChange={setShipping} />
 
+        {shippingHistory ? <ShippingFeeHistoryCard {...shippingHistory} /> : null}
+
         <Card style={styles.preview}>
           <Row label="Tổng tiền hàng" value={money(subtotal)} />
           <Row label="Giảm giá" value={preview.orderDiscount ? `-${money(preview.orderDiscount)}` : '0'} />
@@ -109,12 +116,26 @@ export default function DiscountScreen() {
   const perms = useSalePerms();
   const cart = useScopedCart((s) => s);
   const t = cartTotals(cart);
+  const customerId = cart.customer?.id;
+  // Giống web: cần đã chọn khách; API lịch sử phí ship cần quyền xem khách hàng.
+  const showHistory = perms.customers && !!customerId;
+  const history = useShippingFeeHistory(customerId, showHistory);
   return (
     <DiscountView
       subtotal={t.subtotal}
       initialDiscount={cart.orderDiscount}
       initialShipping={cart.shippingFee}
       canDiscount={perms.editDiscount}
+      shippingHistory={
+        showHistory
+          ? {
+              rows: history.data ?? [],
+              loading: history.isLoading,
+              error: history.isError ? history.error : undefined,
+              onRetry: () => void history.refetch(),
+            }
+          : undefined
+      }
       onSave={(d, shipping) => {
         if (perms.editDiscount) cart.setOrderDiscount(d);
         cart.setShippingFee(shipping);

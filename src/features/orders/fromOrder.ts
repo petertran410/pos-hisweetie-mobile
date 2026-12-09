@@ -9,6 +9,8 @@ const num = (v: unknown): number => {
   return Number.isFinite(n) ? n : 0;
 };
 const round4 = (n: number) => Math.round(n * 10_000) / 10_000;
+/** Tiền giữ tối đa 2 số lẻ (giống web). */
+const round2 = (n: number) => Math.round(n * 100) / 100;
 
 export type PayKind = 'cash' | 'transfer';
 
@@ -29,6 +31,8 @@ interface RawOrderItem {
   lineType?: string | null;
   isGift?: boolean | null;
   promotionId?: number | null;
+  /** % GTGT dòng (0 | 5), giá đã gồm GTGT; null = dòng chứng từ cũ. */
+  lineVatRate?: string | number | null;
   product?: { code?: string | null; name?: string | null; unit?: string | null } | null;
 }
 
@@ -224,12 +228,14 @@ export function buildFromOrderPayload(d: InvoiceDraft, f: DraftForm, forceComple
                 price: l.price,
                 discount: l.discount,
                 discountRatio: num(l.raw.discountRatio),
-                totalPrice: (l.price - l.discount) * q,
+                totalPrice: round2(round2(l.price - l.discount) * q),
                 note: l.raw.note || '',
                 conditionType: l.condition,
                 soldExpiryDate: l.raw.soldExpiryDate ?? null,
                 lineType: l.raw.lineType || (l.gift ? 'gift' : 'normal'),
                 isGift: l.gift,
+                // Giữ GTGT dòng như trên đơn (đơn cũ giữ trống) để hóa đơn mở lại đúng giá.
+                lineVatRate: l.raw.lineVatRate == null ? null : Number(l.raw.lineVatRate),
                 ...(l.raw.promotionId != null ? { promotionId: l.raw.promotionId } : null),
               };
             }),

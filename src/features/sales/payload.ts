@@ -1,5 +1,5 @@
 import { cartTotals, type CartState } from './cart';
-import { lineTotal } from './totals';
+import { findLineVatMissing, getLineTotal, getSavedLinePrice, lineVatMissingMessage } from './lineVat';
 
 /** Lỗi trước khi gửi (đúng thứ tự kiểm tra của web). */
 export function validateCheckout(cart: CartState, opts: { branchId: number | null; canPay: boolean }): string | null {
@@ -7,6 +7,8 @@ export function validateCheckout(cart: CartState, opts: { branchId: number | nul
   if (!opts.branchId) return 'Vui lòng chọn chi nhánh trước khi bán hàng';
   if (!cart.customer) return 'Vui lòng chọn khách hàng';
   if (cart.lines.length === 0) return 'Giỏ hàng đang trống';
+  const vatMissing = findLineVatMissing(cart.lines);
+  if (vatMissing) return lineVatMissingMessage(vatMissing);
   if (!cart.payKind) return 'Vui lòng chọn hình thức thanh toán: chuyển khoản hoặc tiền mặt';
   if (cart.payKind === 'cash' && !(cart.cashAmount >= 0)) return 'Số tiền mặt không hợp lệ';
   const paid = opts.canPay ? cart.paidAmount : 0;
@@ -79,22 +81,27 @@ export function buildInvoicePayload(cart: CartState, ctx: { branchId: number; us
     paidAmount: ctx.paid,
     ...(pays.length ? { payments: pays } : null),
     ...(cart.payKind ? { paymentNoteType: cart.payKind, paymentType: cart.payKind } : null),
-    items: cart.lines.map((l) => ({
-      productId: l.product.id,
-      productCode: l.product.code,
-      productName: l.product.name,
-      quantity: l.quantity,
-      quantityUnit: 'base',
-      conversionValueSnapshot: Math.max(1, l.product.conversionValue ?? 1),
-      price: l.price,
-      discount: l.discount,
-      discountRatio: 0,
-      totalPrice: lineTotal({ price: l.price, quantity: l.quantity, discount: { type: 'amount', value: l.discount } }),
-      note: l.note,
-      conditionType: 'normal',
-      soldExpiryDate: null,
-      enabledPromotionIds: [],
-    })),
+    items: cart.lines.map((l) => {
+      // Giá đã cộng GTGT dòng; `lineVatRate` để backend nhớ lựa chọn (0 | 5).
+      const saved = getSavedLinePrice(l);
+      return {
+        productId: l.product.id,
+        productCode: l.product.code,
+        productName: l.product.name,
+        quantity: l.quantity,
+        quantityUnit: 'base',
+        conversionValueSnapshot: Math.max(1, l.product.conversionValue ?? 1),
+        price: saved.price,
+        discount: saved.discount,
+        discountRatio: 0,
+        totalPrice: getLineTotal(l),
+        lineVatRate: saved.lineVatRate,
+        note: l.note,
+        conditionType: 'normal',
+        soldExpiryDate: null,
+        enabledPromotionIds: [],
+      };
+    }),
     delivery: deliveryOf(cart),
   };
 }
@@ -106,19 +113,23 @@ export function buildOrderPayload(cart: CartState, ctx: { branchId: number; user
     orderDate: (ctx.now ?? new Date()).toISOString(),
     orderStatus: 'pending',
     depositAmount: ctx.paid,
-    items: cart.lines.map((l) => ({
-      productId: l.product.id,
-      quantity: l.quantity,
-      quantityUnit: 'base',
-      conversionValueSnapshot: Math.max(1, l.product.conversionValue ?? 1),
-      unitPrice: l.price,
-      discount: l.discount,
-      discountRatio: 0,
-      note: l.note,
-      conditionType: 'normal',
-      soldExpiryDate: null,
-      enabledPromotionIds: [],
-    })),
+    items: cart.lines.map((l) => {
+      const saved = getSavedLinePrice(l);
+      return {
+        productId: l.product.id,
+        quantity: l.quantity,
+        quantityUnit: 'base',
+        conversionValueSnapshot: Math.max(1, l.product.conversionValue ?? 1),
+        unitPrice: saved.price,
+        discount: saved.discount,
+        discountRatio: 0,
+        lineVatRate: saved.lineVatRate,
+        note: l.note,
+        conditionType: 'normal',
+        soldExpiryDate: null,
+        enabledPromotionIds: [],
+      };
+    }),
     delivery: deliveryOf(cart),
   };
 }

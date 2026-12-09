@@ -202,6 +202,8 @@ export const sampleProducts: SaleProduct[] = [
   { id: 4, code: 'SP004', name: 'Bột sữa béo mẫu 1kg', unit: 'gói', basePrice: 65_000, onHand: 125 },
   { id: 5, code: 'SP005', name: 'Thạch dừa mẫu 2,2kg', unit: 'hũ', basePrice: 54_000, onHand: 9 },
   { id: 6, code: 'SP006', name: 'Ly nhựa mẫu 500ml (50 cái)', unit: 'cây', basePrice: 38_000, onHand: 300 },
+  // Mã có chọn GTGT dòng 0%/5% (xem `sales/lineVat.ts`).
+  { id: 7, code: 'SP007601', name: 'Hàng GTGT mẫu 1kg', unit: 'gói', basePrice: 120_000, onHand: 60 },
 ];
 
 export const sampleCustomers: SaleCustomer[] = [
@@ -364,6 +366,18 @@ const sampleRawOrder: RawOrderForEdit = {
       discount: 0,
       conditionType: 'near_expiry',
       product: { id: 2, code: 'SP002', name: 'Siro đào mẫu 2,5L', unit: 'chai', basePrice: 96_000 },
+    },
+    {
+      // Dòng của chứng từ cũ (GTGT trống): hóa đơn mẫu trừ 8%, đơn đã xác nhận thì không.
+      id: 3,
+      productId: 7,
+      productCode: 'SP007601',
+      productName: 'Hàng GTGT mẫu 1kg',
+      quantity: 2,
+      price: 120_000,
+      discount: 0,
+      lineVatRate: null,
+      product: { id: 7, code: 'SP007601', name: 'Hàng GTGT mẫu 1kg', unit: 'gói', basePrice: 120_000 },
     },
   ],
   payments: [{ amount: 300_000, status: 0 }],

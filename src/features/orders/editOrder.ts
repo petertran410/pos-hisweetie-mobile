@@ -9,11 +9,22 @@
  * hủy hóa đơn cũ và tạo hóa đơn mới (mã thêm đuôi .01, .02…).
  * Chứng từ có khuyến mãi thì app không sửa hàng/khách (app chưa áp dụng
  * khuyến mãi).
+ *
+ * GTGT dòng (SP007601, xem `sales/lineVat.ts`): giá đã lưu gồm GTGT, mở ra thì
+ * bóc GTGT về giá chưa GTGT. Dòng chứng từ cũ (GTGT trống) được trừ 8% một lần
+ * khi dòng hàng còn gửi lại được, rồi bắt chọn GTGT trước khi lưu.
  */
 import { toSaleCustomer, toSaleProduct, type RawCustomer, type RawProduct } from '../sales/mappers';
 import { cartTotals, EMPTY_CART, EMPTY_DELIVERY, type CartLine, type CartState, type Delivery, type LineOrigin } from '../sales/cart';
+import {
+  findLineVatMissing,
+  fromSavedLinePrice,
+  getLineTotal,
+  getSavedLinePrice,
+  lineVatMissingMessage,
+} from '../sales/lineVat';
 import type { Discount } from '../sales/totals';
-import type { DocKind } from './model';
+import { ORDER_STATUS, type DocKind } from './model';
 
 const num = (v: unknown): number => {
   const n = Number(v);
@@ -38,6 +49,8 @@ interface RawEditItem {
   isGift?: boolean | null;
   promotionId?: number | null;
   promotion?: { name?: string | null } | null;
+  /** % GTGT dòng (0 | 5); null = dòng chứng từ cũ. */
+  lineVatRate?: string | number | null;
   product?: RawProduct | null;
 }
 
@@ -96,15 +109,33 @@ export interface OrderEditMeta {
   paidBefore: number;
   /** Kiện hàng: giữ nguyên khi lưu lại thông tin giao hàng. */
   parcel: { weight: number; weightUnit: string; length: number; width: number; height: number };
-  /** Đơn lúc mở, để biết người dùng đã sửa gì. */
+  /**
+   * Đơn như đã lưu (dòng chứng từ cũ chưa trừ 8%), để biết cần gửi lại gì: dòng
+   * cũ đã trừ 8% trong giỏ được tính là đã đổi → lưu là ghi giá mới.
+   */
   original: CartState;
+  /** Đơn lúc mở như đang hiện (dòng cũ đã trừ 8%), để hỏi "bỏ thay đổi" đúng lúc. */
+  opened: CartState;
 }
 
-function toLine(it: RawEditItem, branchId: number | null): CartLine {
-  const price = num(it.price);
+const isPromoItem = (it: RawEditItem) => it.lineType === 'discounted_buy' || it.lineType === 'gift' || !!it.isGift;
+
+/** `reduceLegacy`: dòng chứng từ cũ (GTGT trống) được trừ 8% (xem `fromSavedLinePrice`). */
+function toLine(it: RawEditItem, branchId: number | null, reduceLegacy: boolean): CartLine {
+  const savedPrice = num(it.price);
   const ratio = num(it.discountRatio);
   // Gộp giảm % của dòng (đơn cũ) vào giảm theo tiền như app đang dùng.
-  const discount = ratio > 0 ? Math.min(price, Math.round(num(it.discount) + (price * ratio) / 100)) : num(it.discount);
+  const savedDiscount =
+    ratio > 0 ? Math.min(savedPrice, Math.round(num(it.discount) + (savedPrice * ratio) / 100)) : num(it.discount);
+  const vat = fromSavedLinePrice(
+    {
+      product: { code: it.productCode || it.product?.code },
+      price: savedPrice,
+      discount: savedDiscount,
+      lineVatRate: isPromoItem(it) ? 0 : it.lineVatRate,
+    },
+    { reduceLegacy },
+  );
   const base = it.product
     ? toSaleProduct(it.product, branchId)
     : {
@@ -112,7 +143,7 @@ function toLine(it: RawEditItem, branchId: number | null): CartLine {
         code: '',
         name: '',
         unit: null,
-        basePrice: price,
+        basePrice: savedPrice,
         conversionValue: null,
         image: null,
         onHand: null,
@@ -131,10 +162,12 @@ function toLine(it: RawEditItem, branchId: number | null): CartLine {
     // Tên/mã theo đơn (giống phiếu), hàng hóa hiện tại cho giá gốc, tồn kho.
     product: { ...base, id: it.productId, code: it.productCode || base.code, name: it.productName || base.name },
     quantity: num(it.quantity),
-    price,
-    discount,
+    price: vat.price,
+    discount: vat.discount,
     note: it.note ?? '',
     origin,
+    ...(vat.lineVatRate != null ? { lineVatRate: vat.lineVatRate } : null),
+    ...(vat.legacyLine ? { legacyLine: true, listPrice: vat.listPrice } : null),
   };
 }
 
@@ -144,7 +177,12 @@ function toDocEdit(
   items: RawEditItem[],
   branchId: number | null,
 ): { cart: CartState; meta: OrderEditMeta } {
-  const lines = items.map((it) => toLine(it, branchId));
+  const promoLocked = items.some((it) => isPromoItem(it) || it.promotionId != null);
+  // Trừ 8% dòng cũ chỉ khi dòng hàng còn gửi lại được (giống web bỏ qua khi khóa
+  // dòng): không có khuyến mãi, và là hóa đơn hoặc đơn Phiếu tạm (backend chặn
+  // đổi dòng của đơn đã xác nhận).
+  const reduceLegacy = !promoLocked && (kind === 'invoice' || num(r.status) === ORDER_STATUS.pending.code);
+  const lines = items.map((it) => toLine(it, branchId, reduceLegacy));
   const ratio = num(r.discountRatio);
   const orderDiscount: Discount = ratio > 0 ? { type: 'percent', value: ratio } : { type: 'amount', value: num(r.discount) };
   const d = r.delivery;
@@ -185,7 +223,7 @@ function toDocEdit(
       status: num(r.status),
       branchId: r.branchId ?? null,
       updatedAt: r.updatedAt ?? null,
-      promoLocked: lines.some((l) => l.origin?.lineType !== 'normal') || items.some((it) => it.promotionId != null),
+      promoLocked,
       invoiced: kind === 'order' && ((r as RawOrderForEdit).invoices ?? []).some((i) => i.status !== 2),
       paidBefore: (r.payments ?? []).filter((p) => p.status !== 2).reduce((s, p) => s + num(p.amount), 0),
       parcel: {
@@ -195,7 +233,8 @@ function toDocEdit(
         width: num(d?.width) || 10,
         height: num(d?.height) || 10,
       },
-      original: cart,
+      original: reduceLegacy ? { ...cart, lines: items.map((it) => toLine(it, branchId, false)) } : cart,
+      opened: cart,
     },
   };
 }
@@ -205,9 +244,16 @@ export const toOrderEdit = (r: RawOrderForEdit, branchId: number | null) => toDo
 export const toInvoiceEdit = (r: RawInvoiceForEdit, branchId: number | null) => toDocEdit('invoice', r, r.details ?? [], branchId);
 
 const lineKey = (l: CartLine) =>
-  [l.product.id, l.quantity, l.price, l.discount, l.note.trim(), l.origin?.conditionType ?? 'normal', l.origin?.soldExpiryDate ?? ''].join(
-    '|',
-  );
+  [
+    l.product.id,
+    l.quantity,
+    l.price,
+    l.discount,
+    l.note.trim(),
+    l.origin?.conditionType ?? 'normal',
+    l.origin?.soldExpiryDate ?? '',
+    l.lineVatRate ?? '',
+  ].join('|');
 
 const sameDelivery = (a: Delivery, b: Delivery) =>
   (Object.keys(EMPTY_DELIVERY) as (keyof Delivery)[]).every((k) => (a[k] ?? '').trim() === (b[k] ?? '').trim());
@@ -245,19 +291,24 @@ export function validateOrderEdit(cart: CartState, opts: { canPay: boolean; kind
   return null;
 }
 
-const toItem = (l: CartLine) => ({
-  productId: l.product.id,
-  quantity: l.quantity,
-  quantityUnit: l.origin?.quantityUnit ?? 'base',
-  conversionValueSnapshot: l.origin?.conversionValueSnapshot ?? Math.max(1, l.product.conversionValue ?? 1),
-  unitPrice: l.price,
-  discount: l.discount,
-  discountRatio: 0,
-  note: l.note,
-  conditionType: l.origin?.conditionType ?? 'normal',
-  soldExpiryDate: l.origin?.soldExpiryDate ?? null,
-  enabledPromotionIds: [],
-});
+const toItem = (l: CartLine) => {
+  // Giá đã cộng GTGT dòng; `lineVatRate` để backend nhớ lựa chọn (0 | 5).
+  const saved = getSavedLinePrice(l);
+  return {
+    productId: l.product.id,
+    quantity: l.quantity,
+    quantityUnit: l.origin?.quantityUnit ?? 'base',
+    conversionValueSnapshot: l.origin?.conversionValueSnapshot ?? Math.max(1, l.product.conversionValue ?? 1),
+    unitPrice: saved.price,
+    discount: saved.discount,
+    discountRatio: 0,
+    lineVatRate: saved.lineVatRate,
+    note: l.note,
+    conditionType: l.origin?.conditionType ?? 'normal',
+    soldExpiryDate: l.origin?.soldExpiryDate ?? null,
+    enabledPromotionIds: [],
+  };
+};
 
 /**
  * Body cho `PUT /orders/:id`: chỉ những phần đã sửa. `confirm` chuyển đơn
@@ -309,28 +360,45 @@ export function editPaymentNote(cart: CartState, original: CartState): { payment
 // ---------- Hóa đơn ----------
 
 /** Dòng hàng cho `PUT /invoices/:id` (tên trường theo DTO hóa đơn). */
-const toInvoiceItem = (l: CartLine) => ({
-  productId: l.product.id,
-  productCode: l.product.code,
-  productName: l.product.name,
-  quantity: l.quantity,
-  quantityUnit: l.origin?.quantityUnit ?? 'base',
-  conversionValueSnapshot: l.origin?.conversionValueSnapshot ?? Math.max(1, l.product.conversionValue ?? 1),
-  price: l.price,
-  discount: l.discount,
-  discountRatio: 0,
-  totalPrice: (l.price - l.discount) * l.quantity,
-  note: l.note,
-  conditionType: l.origin?.conditionType ?? 'normal',
-  ...(l.origin?.soldExpiryDate ? { soldExpiryDate: l.origin.soldExpiryDate } : null),
-  enabledPromotionIds: [],
-});
+const toInvoiceItem = (l: CartLine) => {
+  const saved = getSavedLinePrice(l);
+  return {
+    productId: l.product.id,
+    productCode: l.product.code,
+    productName: l.product.name,
+    quantity: l.quantity,
+    quantityUnit: l.origin?.quantityUnit ?? 'base',
+    conversionValueSnapshot: l.origin?.conversionValueSnapshot ?? Math.max(1, l.product.conversionValue ?? 1),
+    price: saved.price,
+    discount: saved.discount,
+    discountRatio: 0,
+    totalPrice: getLineTotal(l),
+    lineVatRate: saved.lineVatRate,
+    note: l.note,
+    conditionType: l.origin?.conditionType ?? 'normal',
+    ...(l.origin?.soldExpiryDate ? { soldExpiryDate: l.origin.soldExpiryDate } : null),
+    enabledPromotionIds: [],
+  };
+};
 
 /**
  * Hóa đơn: giảm giá / bảng giá chỉ được backend lưu kèm `items` → đổi hàng,
  * giảm giá hoặc bảng giá thì gửi lại cả dòng hàng.
  */
 const invoiceSendsItems = (c: EditChanges, meta: OrderEditMeta) => !meta.promoLocked && (c.lines || c.discount || c.priceBook);
+
+/**
+ * Còn dòng chưa chọn GTGT mà lần lưu này sẽ gửi lại dòng hàng → chặn (giống
+ * web). Không gửi dòng hàng (chỉ sửa giao hàng, ghi chú...) thì không chặn: dòng
+ * cũ giữ nguyên GTGT trống trong DB.
+ */
+export function lineVatEditProblem(cart: CartState, meta: OrderEditMeta): string | null {
+  const c = editChanges(cart, meta.original);
+  const sends = meta.kind === 'invoice' ? invoiceSendsItems(c, meta) : c.lines && !meta.promoLocked;
+  if (!sends) return null;
+  const missing = findLineVatMissing(cart.lines);
+  return missing ? lineVatMissingMessage(missing) : null;
+}
 
 /** Hóa đơn có khuyến mãi: app không đổi giảm giá / bảng giá (sẽ làm sai khuyến mãi). */
 export function invoiceEditProblem(cart: CartState, meta: OrderEditMeta): string | null {

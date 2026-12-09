@@ -115,3 +115,20 @@ describe('tính tiền và gửi', () => {
     expect(paymentNoteFor({ qty: full, payKind: 'transfer', cashAmount: 0, paidNow: 0 })).toEqual({ paymentType: 'transfer' });
   });
 });
+
+describe('GTGT dòng khi xuất hóa đơn từ đơn', () => {
+  it('xuất 1 phần: giữ GTGT dòng như trên đơn (đơn cũ giữ trống)', () => {
+    const d = toInvoiceDraft({
+      ...order,
+      items: [
+        { id: 31, productId: 7601, productCode: 'SP007601', productName: 'Hàng GTGT', quantity: '3', price: '116666.67', discount: '0', lineVatRate: '5.00' },
+        { id: 32, productId: 7601, productCode: 'SP007601', productName: 'Hàng GTGT', quantity: '3', price: '120000', discount: '0', lineVatRate: null, conditionType: 'damaged' },
+      ],
+    });
+    const body = buildFromOrderPayload(d, { qty: { '31': 1, '32': 1 }, payKind: 'cash', cashAmount: 0, paidNow: 0 }, false) as {
+      items: Record<string, unknown>[];
+    };
+    expect(body.items[0]).toMatchObject({ price: 116666.67, lineVatRate: 5 });
+    expect(body.items[1]).toMatchObject({ price: 120000, lineVatRate: null });
+  });
+});

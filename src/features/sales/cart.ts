@@ -1,5 +1,6 @@
 import { create } from 'zustand';
-import { computeTotals, discountAmount, type Discount, NO_DISCOUNT } from './totals';
+import { applyLinePriceReduction, roundMoney, sumLineTotals } from './lineVat';
+import { discountAmount, type Discount, NO_DISCOUNT } from './totals';
 
 export type SaleMode = 'order' | 'invoice';
 export type PayKind = 'cash' | 'transfer';
@@ -42,6 +43,15 @@ export interface CartLine {
   note: string;
   /** Chỉ có ở dòng lấy từ đơn đặt hàng đang sửa. */
   origin?: LineOrigin;
+  /**
+   * % GTGT dòng (0 | 5) cho SP trong `LINE_VAT_PRODUCT_CODES`; undefined = chưa
+   * chọn. `price`/`discount` ở trên là giá CHƯA cộng GTGT (xem `lineVat.ts`).
+   */
+  lineVatRate?: number;
+  /** Dòng của chứng từ cũ (GTGT trống trong DB) đã được trừ 8% trong giỏ. */
+  legacyLine?: boolean;
+  /** Giá cũ của dòng chứng từ cũ (trước khi trừ 8%), chỉ để hiển thị. */
+  listPrice?: number;
 }
 
 /** Dòng hàng thường (không phải hàng lỗi/cận date/khuyến mãi): được cộng dồn khi thêm. */
@@ -167,12 +177,13 @@ export function refreshedCustomer(
 }
 
 export function cartTotals(state: Pick<CartState, 'lines' | 'orderDiscount' | 'shippingFee'>) {
-  const base = computeTotals(
-    state.lines.map((l) => ({ price: l.price, quantity: l.quantity, discount: { type: 'amount', value: l.discount } })),
-    state.orderDiscount,
-  );
+  // Cộng đúng thành tiền từng dòng gửi backend (đã gồm GTGT dòng, 2 số lẻ).
+  const subtotal = sumLineTotals(state.lines);
+  const itemCount = state.lines.reduce((sum, l) => sum + l.quantity, 0);
+  const orderDiscount = discountAmount(subtotal, state.orderDiscount);
   const shipping = Math.max(0, state.shippingFee);
-  return { ...base, shipping, total: base.total + shipping };
+  const total = Math.max(0, roundMoney(subtotal - orderDiscount));
+  return { itemCount, subtotal, orderDiscount, total: roundMoney(total + shipping), shipping };
 }
 
 export interface CartActions {
@@ -181,7 +192,7 @@ export interface CartActions {
   setMode: (mode: SaleMode) => void;
   add: (product: SaleProduct, price: number, quantity?: number) => void;
   setQuantity: (rowId: string, quantity: number) => void;
-  updateLine: (rowId: string, patch: Partial<Pick<CartLine, 'quantity' | 'price' | 'discount' | 'note'>>) => void;
+  updateLine: (rowId: string, patch: Partial<Pick<CartLine, 'quantity' | 'price' | 'discount' | 'note' | 'lineVatRate'>>) => void;
   remove: (rowId: string) => void;
   /** Bỏ mọi dòng của 1 sản phẩm (màn chọn hàng hiện tổng SL của sản phẩm). */
   removeProduct: (productId: number) => void;
@@ -226,8 +237,10 @@ export const createCartStore = () =>
           if (l.rowId !== rowId) return l;
           const next = { ...l, ...patch };
           next.quantity = round4(Math.max(0, next.quantity));
-          next.price = Math.max(0, Math.round(next.price));
-          next.discount = discountAmount(next.price, { type: 'amount', value: next.discount });
+          // Làm tròn tới 2 số lẻ (không phải tới đồng): dòng có GTGT 5% lưu giá chưa
+          // GTGT, cần số lẻ để giá đã gồm GTGT ra đúng số người bán gõ.
+          next.price = Math.max(0, round2(next.price));
+          next.discount = Math.min(next.price, Math.max(0, round2(next.discount)));
           return next;
         }),
       }),
@@ -245,7 +258,13 @@ export const createCartStore = () =>
         priceBookName: name,
         lines: prices
           ? get().lines.map((l) => {
-              const price = prices.get(l.product.id) ?? l.price;
+              const book = prices.get(l.product.id);
+              // Dòng chứng từ cũ: giá cũ = giá bảng mới, đơn giá = giá đó trừ 8% (giống web).
+              if (l.legacyLine && book != null) {
+                const price = applyLinePriceReduction(l.product, book);
+                return { ...l, listPrice: book, price, discount: Math.min(l.discount, price) };
+              }
+              const price = book ?? l.price;
               return { ...l, price, discount: Math.min(l.discount, price) };
             })
           : get().lines,
@@ -269,6 +288,10 @@ export type CartStore = typeof useCart;
 
 function round4(n: number) {
   return Math.round(n * 10_000) / 10_000;
+}
+
+function round2(n: number) {
+  return Math.round(n * 100) / 100;
 }
 
 /** Phần dữ liệu giỏ cần lưu lại (để tắt app mở lại vẫn còn). */

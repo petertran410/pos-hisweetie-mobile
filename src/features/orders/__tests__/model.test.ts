@@ -1,7 +1,7 @@
 import { describe, expect, it } from '@jest/globals';
 import { canPrintDoc } from '../../print/perms';
 import { isAdminRole } from '@/core/can';
-import { ownsDoc } from '../model';
+import { docLinePerms, ownsDoc } from '../model';
 
 describe('chứng từ của nhân viên khác (cờ "chỉ xem dữ liệu của mình")', () => {
   const own = { id: 7, canViewOtherStaffData: false };
@@ -35,5 +35,28 @@ describe('Admin (lợi nhuận trên Tổng quan)', () => {
     expect(isAdminRole({ roles: ['Super Admin'] })).toBe(true);
     expect(isAdminRole({ roles: ['Sale'], permissions: ['dashboard:view'] })).toBe(false);
     expect(isAdminRole(null)).toBe(false);
+  });
+});
+
+describe('docLinePerms', () => {
+  const withCustomer = { customer: { id: 7 } };
+  const seller = { permissions: ['pos_price:update', 'orders:view', 'products:view'] };
+
+  it('được sửa giá + xem đơn hàng + chứng từ có khách: xem được lịch sử giá', () => {
+    expect(docLinePerms(seller, withCustomer)).toEqual({ history: true, product: true });
+  });
+
+  it('thiếu quyền sửa giá hoặc xem đơn hàng: ẩn lịch sử giá, vẫn mở được hàng hóa', () => {
+    expect(docLinePerms({ permissions: ['orders:view', 'products:view'] }, withCustomer)).toEqual({ history: false, product: true });
+    expect(docLinePerms({ permissions: ['pos_price:update', 'products:view'] }, withCustomer).history).toBe(false);
+  });
+
+  it('chứng từ không có khách (hoặc khách không có id): không có lịch sử giá', () => {
+    expect(docLinePerms(seller, { customer: null }).history).toBe(false);
+    expect(docLinePerms(seller, { customer: {} }).history).toBe(false);
+  });
+
+  it('không có quyền nào: dòng hàng không bấm được', () => {
+    expect(docLinePerms({ permissions: [] }, withCustomer)).toEqual({ history: false, product: false });
   });
 });

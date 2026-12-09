@@ -1,5 +1,19 @@
 import { describe, expect, it } from '@jest/globals';
-import { toPriceHistoryRow, toSaleCustomer } from '../mappers';
+import { toPriceHistoryRow, toSaleCustomer, toShippingFeeHistoryRow } from '../mappers';
+
+describe('toShippingFeeHistoryRow', () => {
+  it('đổi số tiền Decimal, bỏ nguồn phí (ô phí ship / dòng SHIP)', () => {
+    expect(toShippingFeeHistoryRow({ code: 'HD03', date: '2026-11-20T03:00:00.000Z', amount: '35000', source: 'item' })).toEqual({
+      code: 'HD03',
+      date: '2026-11-20T03:00:00.000Z',
+      amount: 35000,
+    });
+  });
+
+  it('thiếu trường thì để trống, không vỡ', () => {
+    expect(toShippingFeeHistoryRow({})).toEqual({ code: '', date: null, amount: 0 });
+  });
+});
 
 describe('toPriceHistoryRow', () => {
   it('đổi số Decimal, lấy giá sau giảm của backend', () => {

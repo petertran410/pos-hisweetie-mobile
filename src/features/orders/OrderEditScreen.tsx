@@ -23,7 +23,7 @@ import { CustomerCard, DeliveryCard } from '@/features/sales/CheckoutScreen';
 import { LineRow, SumRow } from '@/features/sales/components';
 import { useSalePerms, type SalePerms } from '@/features/sales/perms';
 import { useSaleScope, useScopedCart } from '@/features/sales/scope';
-import { lineTotal } from '@/features/sales/totals';
+import { getLineTotal, getSavedLinePrice } from '@/features/sales/lineVat';
 import {
   Banner,
   Button,
@@ -53,6 +53,7 @@ import {
   editPaymentNote,
   hasOrderFields,
   invoiceEditProblem,
+  lineVatEditProblem,
   validateOrderEdit,
   type OrderEditMeta,
 } from './editOrder';
@@ -270,7 +271,7 @@ export function OrderEditView(p: OrderEditViewProps) {
                 <LineRow
                   line={l}
                   locked={locked}
-                  total={lineTotal({ price: l.price, quantity: l.quantity, discount: { type: 'amount', value: l.discount } })}
+                  total={getLineTotal(l)}
                   onPress={() => p.onOpenLine(l.rowId)}
                   onChangeQty={(n) => cart.setQuantity(l.rowId, n)}
                   onRemove={() =>
@@ -384,18 +385,23 @@ function OrderEditScreen() {
 
   const banks = useBankAccounts(perms.viewPayment && cart.payKind === 'transfer' && cart.paidAmount > 0);
   const changes = meta ? editChanges(cart, meta.original) : null;
+  // So với đơn lúc mở như đang hiện: dòng cũ tự trừ 8% không tính là người dùng sửa.
+  const dirty = meta ? editChanges(cart, meta.opened).any : false;
   const promos = usePromotionCheck(
     {
       customerId: cart.customer?.id,
       userId: user?.id,
-      items: cart.lines.map((l) => ({ productId: l.product.id, quantity: l.quantity, price: l.price, discount: l.discount })),
+      items: cart.lines.map((l) => {
+        const saved = getSavedLinePrice(l);
+        return { productId: l.product.id, quantity: l.quantity, price: saved.price, discount: saved.discount };
+      }),
     },
     !!changes?.lines && !meta?.promoLocked,
   );
 
   // Phải gọi `repeat()` (tắt chặn rồi đi tiếp); tự dispatch lại hành động thì
   // màn vẫn đang bị chặn nên hộp hỏi hiện lại mãi.
-  usePreventRemove(!!changes?.any && !exit && !discarding, ({ repeat }) => {
+  usePreventRemove(dirty && !exit && !discarding, ({ repeat }) => {
     Alert.alert('Bỏ thay đổi?', `Những thay đổi chưa lưu của ${kind === 'invoice' ? 'hóa đơn' : 'đơn'} này sẽ mất.`, [
       { text: 'Ở lại', style: 'cancel' },
       {
@@ -470,7 +476,7 @@ function OrderEditScreen() {
     const c = store.getState();
     const changed = editChanges(c, meta.original);
     if (changed.any) {
-      const problem = validateOrderEdit(c, { canPay: perms.viewPayment });
+      const problem = validateOrderEdit(c, { canPay: perms.viewPayment }) ?? lineVatEditProblem(c, meta);
       if (problem) {
         toast.error(problem);
         return false;
@@ -513,7 +519,10 @@ function OrderEditScreen() {
    */
   const persistInvoice = async (): Promise<{ id: number; code: string } | null> => {
     const c = store.getState();
-    const problem = validateOrderEdit(c, { canPay: perms.viewPayment, kind: 'invoice' }) ?? invoiceEditProblem(c, meta);
+    const problem =
+      validateOrderEdit(c, { canPay: perms.viewPayment, kind: 'invoice' }) ??
+      invoiceEditProblem(c, meta) ??
+      lineVatEditProblem(c, meta);
     if (problem) {
       toast.error(problem);
       return null;

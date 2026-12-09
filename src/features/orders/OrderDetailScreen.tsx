@@ -44,12 +44,13 @@ import { toInvoiceEdit, toOrderEdit } from './editOrder';
 import { confirmReplaceEdit, startOrderEdit, useDocRoutes } from './editScope';
 import { customerViewHref } from '../customers/formPaths';
 import { productViewHref } from '../products/draft';
-import { productPerms } from '../products/model';
 import { customerPerms } from '../customers/model';
+import { DocLineSheetHost } from './DocLineSheet';
 import { useCustomerEditor } from '../customers/openEdit';
 import { canPrintDoc } from '../print/perms';
 import { CustomerActions } from '../sales/CheckoutScreen';
 import {
+  docLinePerms,
   INVOICE_STATUS,
   INVOICE_STEPS,
   invoiceActions,
@@ -98,7 +99,7 @@ function LineItem({ line, kind, onPress }: { line: DocLine; kind: DocKind; onPre
       onPress={onPress}
       disabled={!onPress}
       accessibilityRole={onPress ? 'button' : undefined}
-      accessibilityLabel={onPress ? `${line.name}. Bấm để xem hàng hóa` : undefined}
+      accessibilityLabel={onPress ? `${line.name}. Bấm để xem chi tiết dòng hàng` : undefined}
       scaleTo={0.985}
       style={styles.line}>
       <View style={{ flex: 1, gap: 3 }}>
@@ -149,8 +150,8 @@ export interface OrderDetailViewProps {
   onOpenInvoice?: (id: number) => void;
   /** Xem chi tiết khách của chứng từ (không có = thẻ khách không mở chi tiết). */
   onViewCustomer?: () => void;
-  /** Xem hàng hóa của 1 dòng (không có = không có quyền xem hàng hóa). */
-  onOpenProduct?: (productId: number) => void;
+  /** Bấm 1 dòng hàng: mở sheet lịch sử giá + xem hàng hóa (không có = dòng không bấm được). */
+  onOpenLine?: (line: DocLine) => void;
   /** Sửa hồ sơ khách của chứng từ (không có = không được sửa). */
   onEditCustomer?: () => void;
   /** Đang tải hồ sơ khách để mở form sửa. */
@@ -178,7 +179,7 @@ export function OrderDetailView({
   onOpenOrder,
   onOpenInvoice,
   onViewCustomer,
-  onOpenProduct,
+  onOpenLine,
   onEditCustomer,
   editingCustomer,
   actions,
@@ -300,7 +301,7 @@ export function OrderDetailView({
           {doc.lines.map((l, i) => (
             <View key={l.key}>
               {i > 0 ? <Divider inset={14} /> : null}
-              <LineItem line={l} kind={doc.kind} onPress={onOpenProduct && l.productId ? () => onOpenProduct(l.productId) : undefined} />
+              <LineItem line={l} kind={doc.kind} onPress={onOpenLine && l.productId ? () => onOpenLine(l) : undefined} />
             </View>
           ))}
         </Card>
@@ -465,6 +466,9 @@ export default function OrderDetailScreen() {
   const doc = useDocDetail(kind, id, canView);
   const routes = useDocRoutes();
   const [busy, setBusy] = useState(false);
+  // Dòng hàng đang mở trong sheet; giữ lại sau khi đóng để sheet không trống lúc trượt xuống.
+  const [line, setLine] = useState<DocLine | null>(null);
+  const [lineOpen, setLineOpen] = useState(false);
   const editor = useCustomerEditor();
   const canEditCustomer = canDo(user, 'customers:view') && customerPerms(user).update;
   const isAdmin = isAdminRole(user);
@@ -680,33 +684,52 @@ export default function OrderDetailScreen() {
         }
       : undefined;
 
+  const linePerms = docLinePerms(user, data);
+
   return (
-    <OrderDetailView
-      doc={data}
-      canPrint={canPrint}
-      onPrint={() => router.push({ pathname: routes.print, params: { kind, id: String(data.id), code: data.code } } as never)}
-      onOpenOrder={canDo(user, 'orders:view') ? (orderId) => open('order', orderId) : undefined}
-      onOpenInvoice={canDo(user, 'invoices:view') ? (invoiceId) => open('invoice', invoiceId) : undefined}
-      onOpenProduct={productPerms(user).view ? (productId) => router.push(productViewHref(productId) as never) : undefined}
-      onViewCustomer={
-        canDo(user, 'customers:view') && data.customer?.id
-          ? () => {
-              const customerId = data.customer?.id;
-              if (customerId) router.push(customerViewHref(customerId, 'doc') as never);
-            }
-          : undefined
-      }
-      onEditCustomer={
-        canEditCustomer && data.customer?.id
-          ? () => {
-              const customerId = data.customer?.id;
-              if (customerId) void editor.open(customerId, () => void qc.invalidateQueries({ queryKey: ['doc'] }));
-            }
-          : undefined
-      }
-      editingCustomer={editor.busy}
-      actions={actions}
-    />
+    <>
+      <OrderDetailView
+        doc={data}
+        canPrint={canPrint}
+        onPrint={() => router.push({ pathname: routes.print, params: { kind, id: String(data.id), code: data.code } } as never)}
+        onOpenOrder={canDo(user, 'orders:view') ? (orderId) => open('order', orderId) : undefined}
+        onOpenInvoice={canDo(user, 'invoices:view') ? (invoiceId) => open('invoice', invoiceId) : undefined}
+        onOpenLine={
+          linePerms.history || linePerms.product
+            ? (l) => {
+                setLine(l);
+                setLineOpen(true);
+              }
+            : undefined
+        }
+        onViewCustomer={
+          canDo(user, 'customers:view') && data.customer?.id
+            ? () => {
+                const customerId = data.customer?.id;
+                if (customerId) router.push(customerViewHref(customerId, 'doc') as never);
+              }
+            : undefined
+        }
+        onEditCustomer={
+          canEditCustomer && data.customer?.id
+            ? () => {
+                const customerId = data.customer?.id;
+                if (customerId) void editor.open(customerId, () => void qc.invalidateQueries({ queryKey: ['doc'] }));
+              }
+            : undefined
+        }
+        editingCustomer={editor.busy}
+        actions={actions}
+      />
+      <DocLineSheetHost
+        doc={data}
+        line={line}
+        visible={lineOpen}
+        perms={linePerms}
+        onOpenProduct={(productId) => router.push(productViewHref(productId) as never)}
+        onClose={() => setLineOpen(false)}
+      />
+    </>
   );
 }
 

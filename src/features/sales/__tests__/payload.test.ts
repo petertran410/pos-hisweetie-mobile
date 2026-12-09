@@ -103,3 +103,22 @@ describe('paymentNoteOf', () => {
     expect(paymentNoteOf(cart())).toEqual({ paymentType: 'transfer' });
   });
 });
+
+describe('GTGT dòng SP007601', () => {
+  const vat = { id: 7601, code: 'SP007601', name: 'Hàng GTGT', basePrice: 140_000, unit: 'gói' };
+  const vatCart = (lineVatRate?: number) =>
+    cart({ lines: [{ rowId: 'v', product: vat, quantity: 2, price: 140_000, discount: 0, note: '', lineVatRate }] });
+
+  it('chưa chọn GTGT thì chặn tạo đơn', () => {
+    expect(validateCheckout(vatCart(), { branchId: 1, canPay: true })).toMatch(/GTGT \(0% hoặc 5%\).*SP007601/);
+    expect(validateCheckout(vatCart(0), { branchId: 1, canPay: true })).toBeNull();
+  });
+
+  it('5%: gửi giá đã cộng GTGT và lineVatRate; sản phẩm thường gửi 0', () => {
+    const inv = buildInvoicePayload(vatCart(5), ctx);
+    expect(inv.items[0]).toMatchObject({ price: 147_000, discount: 0, totalPrice: 294_000, lineVatRate: 5 });
+    const ord = buildOrderPayload(vatCart(5), ctx);
+    expect(ord.items[0]).toMatchObject({ unitPrice: 147_000, discount: 0, lineVatRate: 5 });
+    expect(buildOrderPayload(cart(), ctx).items[0]).toMatchObject({ unitPrice: 120_000, lineVatRate: 0 });
+  });
+});
