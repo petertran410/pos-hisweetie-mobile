@@ -51,7 +51,7 @@ import { closeDraft, draftLabel, useDrafts } from './drafts';
 import { buildInvoicePayload, buildOrderPayload, paymentNoteOf, validateCheckout } from './payload';
 import { useSalePerms, type SalePerms } from './perms';
 import { useScopedCart } from './scope';
-import { lineTotal } from './totals';
+import { getLineTotal, getSavedLinePrice } from './lineVat';
 
 const MODE_ORDER: SaleMode[] = ['order', 'invoice'];
 const PAY_ORDER: PayKind[] = ['transfer', 'cash'];
@@ -424,7 +424,7 @@ export function CheckoutView(p: CheckoutViewProps) {
                   {i > 0 ? <Divider inset={14} /> : null}
                   <LineRow
                     line={l}
-                    total={lineTotal({ price: l.price, quantity: l.quantity, discount: { type: 'amount', value: l.discount } })}
+                    total={getLineTotal(l)}
                     onPress={() => p.onOpenLine(l.rowId)}
                     onChangeQty={(n) => cart.setQuantity(l.rowId, n)}
                     onRemove={() =>
@@ -514,7 +514,10 @@ export default function CheckoutScreen() {
     {
       customerId: customer?.id,
       userId: user?.id,
-      items: lines.map((l) => ({ productId: l.product.id, quantity: l.quantity, price: l.price, discount: l.discount })),
+      items: lines.map((l) => {
+        const saved = getSavedLinePrice(l);
+        return { productId: l.product.id, quantity: l.quantity, price: saved.price, discount: saved.discount };
+      }),
     },
     lines.length > 0,
   );

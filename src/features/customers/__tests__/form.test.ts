@@ -52,9 +52,25 @@ describe('validateCustomerForm', () => {
     expect(validateCustomerForm(filled({ code: 'KH01' }), { editing: true, requireSalePic: true })).toBeNull();
   });
 
-  it('xuất hóa đơn: điền 1 ô chính thì phải đủ (cá nhân cần cả email)', () => {
-    expect(validateCustomerForm(filled({ taxCode: '0101234567' }), opts)).toMatch(/Tên người mua.*Địa chỉ.*Email/);
-    expect(validateCustomerForm(filled({ type: 1, invoiceEmail: 'a@b.vn' }), opts)).toMatch(/Mã số thuế, Địa chỉ/);
+  it('xuất hóa đơn: điền 1 ô chính thì phải đủ các ô chính', () => {
+    expect(validateCustomerForm(filled({ taxCode: '0101234567' }), opts)).toBe(
+      'Thông tin xuất hóa đơn còn thiếu: Tên người mua, Địa chỉ xuất hóa đơn.',
+    );
+    expect(validateCustomerForm(filled({ type: 1, taxCode: '0101234567' }), opts)).toBe(
+      'Thông tin xuất hóa đơn còn thiếu: Địa chỉ xuất hóa đơn.',
+    );
+    expect(validateCustomerForm(filled({ type: 1, invoiceAddress: 'HN', invoiceEmail: 'a@b.vn' }), opts)).toBe(
+      'Thông tin xuất hóa đơn còn thiếu: Mã số thuế.',
+    );
+  });
+
+  it('xuất hóa đơn: email không bắt buộc, nhưng đã điền thì phải hợp lệ', () => {
+    const person = { taxCode: '0101234567', invoiceBuyerName: 'Anh A', invoiceAddress: 'HN' };
+    const company = { type: 1 as const, taxCode: '0101234567', invoiceAddress: 'HN' };
+    expect(validateCustomerForm(filled(person), opts)).toBeNull();
+    expect(validateCustomerForm(filled(company), opts)).toBeNull();
+    expect(validateCustomerForm(filled({ invoiceEmail: 'a@b.vn' }), opts)).toBeNull();
+    expect(validateCustomerForm(filled({ type: 1, invoiceEmail: 'a@b.vn' }), opts)).toBeNull();
     expect(
       validateCustomerForm(filled({ type: 1, taxCode: '0101234567', invoiceAddress: 'HN', invoiceEmail: 'x' }), opts),
     ).toMatch(/Email nhận hóa đơn không hợp lệ/);

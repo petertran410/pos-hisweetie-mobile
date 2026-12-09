@@ -6,6 +6,7 @@ import {
   editPaymentNote,
   hasOrderFields,
   invoiceEditProblem,
+  lineVatEditProblem,
   toInvoiceEdit,
   toOrderEdit,
   validateOrderEdit,
@@ -158,6 +159,7 @@ describe('editChanges / buildOrderUpdate', () => {
         unitPrice: 50000,
         discount: 5000,
         discountRatio: 0,
+        lineVatRate: 0,
         note: '',
         conditionType: 'normal',
         soldExpiryDate: null,
@@ -267,6 +269,7 @@ describe('sửa hóa đơn', () => {
       discount: 5000,
       discountRatio: 0,
       totalPrice: 135000,
+      lineVatRate: 0,
       note: '',
       conditionType: 'normal',
       enabledPromotionIds: [],
@@ -295,5 +298,64 @@ describe('sửa hóa đơn', () => {
     expect(buildInvoiceUpdate(next, meta)).toEqual({ description: 'mới' });
     expect(invoiceEditProblem({ ...cart, orderDiscount: { type: 'amount', value: 1 } }, meta)).toMatch(/khuyến mãi/);
     expect(invoiceEditProblem(next, meta)).toBeNull();
+  });
+});
+
+describe('GTGT dòng SP007601 khi sửa đơn / hóa đơn', () => {
+  const rawInvoice = (over: Partial<RawInvoiceForEdit> = {}): RawInvoiceForEdit => {
+    const { items, invoices: _invoices, ...rest } = raw();
+    return { ...rest, id: 21, code: 'HD000021', status: 3, details: items, ...over };
+  };
+  const vatItem = (over: Record<string, unknown> = {}) => ({
+    id: 21,
+    productId: 7601,
+    productCode: 'SP007601',
+    productName: 'Hàng GTGT',
+    quantity: '2',
+    price: '120000',
+    discount: '0',
+    discountRatio: '0',
+    ...over,
+  });
+
+  it('dòng đã lưu 5%: bóc GTGT ra, lưu lại đúng giá cũ, không phải dòng cũ', () => {
+    const { cart, meta } = toOrderEdit(raw({ status: 1, items: [vatItem({ price: '116666.67', lineVatRate: '5.00' })] }), 1);
+    expect(cart.lines[0]).toMatchObject({ price: 111111.11, lineVatRate: 5 });
+    expect(cart.lines[0].legacyLine).toBeUndefined();
+    expect(editChanges(cart, meta.original).lines).toBe(false);
+    const next = { ...cart, lines: cart.lines.map((l) => ({ ...l, quantity: 3 })) };
+    expect((buildOrderUpdate(next, meta).items ?? [])[0]).toMatchObject({ unitPrice: 116666.67, discount: 0, lineVatRate: 5 });
+  });
+
+  it('đơn Phiếu tạm cũ (GTGT trống): bóc 8% VAT (÷ 1,08) một lần, bắt chọn GTGT, lưu giá mới', () => {
+    const { cart, meta } = toOrderEdit(raw({ status: 1, items: [vatItem({ lineVatRate: null })] }), 1);
+    expect(cart.lines[0]).toMatchObject({ price: 111111.11, legacyLine: true, listPrice: 120000 });
+    expect(cart.lines[0].lineVatRate).toBeUndefined();
+    // Mở ra chưa đụng gì: không tính là đang sửa dở, nhưng lưu thì phải gửi giá đã bóc VAT.
+    expect(editChanges(cart, meta.opened).any).toBe(false);
+    expect(editChanges(cart, meta.original).lines).toBe(true);
+    expect(lineVatEditProblem(cart, meta)).toMatch(/GTGT/);
+    const chosen = { ...cart, lines: cart.lines.map((l) => ({ ...l, lineVatRate: 5 })) };
+    expect(lineVatEditProblem(chosen, meta)).toBeNull();
+    expect((buildOrderUpdate(chosen, meta).items ?? [])[0]).toMatchObject({ unitPrice: 116666.67, lineVatRate: 5 });
+  });
+
+  it('đơn đã xác nhận: không bóc 8% (backend chặn đổi dòng), sửa giao hàng không bị chặn', () => {
+    const { cart, meta } = toOrderEdit(raw({ status: 5, items: [vatItem({ lineVatRate: null })] }), 1);
+    expect(cart.lines[0]).toMatchObject({ price: 120000 });
+    expect(cart.lines[0].legacyLine).toBeUndefined();
+    const next = { ...cart, note: 'mới' };
+    expect(lineVatEditProblem(next, meta)).toBeNull();
+    expect(buildOrderUpdate(next, meta)).toEqual({ description: 'mới' });
+  });
+
+  it('hóa đơn cũ: bóc 8% VAT (÷ 1,08) cả giảm giá, gửi giá đã gồm GTGT', () => {
+    const r = rawInvoice({ details: [vatItem({ discount: '10000', lineVatRate: null })] });
+    const { cart, meta } = toInvoiceEdit(r, 1);
+    expect(cart.lines[0]).toMatchObject({ price: 111111.11, discount: 9259.26, legacyLine: true });
+    const chosen = { ...cart, lines: cart.lines.map((l) => ({ ...l, lineVatRate: 0 })) };
+    const items = (buildInvoiceUpdate(chosen, meta) as { items?: Record<string, unknown>[] }).items ?? [];
+    // (111,111.11 − 9,259.26) × 2 = 203,703.70 — giữ 2 số lẻ, giống web.
+    expect(items[0]).toMatchObject({ price: 111111.11, discount: 9259.26, totalPrice: 203703.7, lineVatRate: 0 });
   });
 });

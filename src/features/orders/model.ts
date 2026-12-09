@@ -1,9 +1,22 @@
+import { canDo, type PermissionHolder } from '@/core/can';
 import type { PeriodKey } from '@/core/format';
 import { RANGE_PRESETS, type RangeChoice, type RangePreset } from '@/core/period';
 import type { IconName, Tone } from '@/ui';
+import { productPerms } from '../products/model';
 
 /** Loại chứng từ; trên đường dẫn dùng tên tiếng Việt cho dễ đọc. */
 export type DocKind = 'invoice' | 'order';
+
+/** Bấm 1 dòng hàng ở chi tiết chứng từ được xem gì (dòng chỉ bấm được khi có ít nhất 1 thứ). */
+export function docLinePerms(user: PermissionHolder | null | undefined, doc: { customer: { id?: number } | null }) {
+  return {
+    // Giống màn Sửa hàng: người được sửa giá mới xem lịch sử giá (API cần quyền xem đơn hàng).
+    history: canDo(user, 'pos_price:update') && canDo(user, 'orders:view') && !!doc.customer?.id,
+    product: productPerms(user).view,
+  };
+}
+
+export type DocLinePerms = ReturnType<typeof docLinePerms>;
 /**
  * Tài khoản "chỉ xem dữ liệu của mình" (cờ canViewOtherStaffData tắt): backend
  * chỉ lọc danh sách theo người tạo, nên app tự chặn khi mở chứng từ theo id

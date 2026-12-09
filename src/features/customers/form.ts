@@ -12,7 +12,7 @@ export interface Named {
 }
 
 export interface CustomerForm {
-  /** 0 = cá nhân, 1 = tổ chức / hộ kinh doanh; null = chưa chọn (bắt buộc chọn khi tạo). */
+  /** 0 = cá nhân / hộ kinh doanh, 1 = tổ chức (giống web); null = chưa chọn (bắt buộc chọn khi tạo). */
   type: 0 | 1 | null;
   name: string;
   code: string;
@@ -208,7 +208,7 @@ export const isPhoneLike = (s: string) => /^[\d\s+().-]+$/.test(s) && s.replace(
 
 export function validateCustomerForm(f: CustomerForm, opts: { editing: boolean; requireSalePic: boolean }): string | null {
   const t = (s: string) => s.trim();
-  if (f.type === null) return 'Chọn loại khách hàng (Cá nhân hoặc Tổ chức).';
+  if (f.type === null) return 'Chọn loại khách hàng (Cá nhân/Hộ KD hoặc Tổ chức).';
   if (!t(f.name)) return 'Nhập tên khách hàng.';
   if (opts.editing && !t(f.code)) return 'Mã khách hàng không được để trống.';
   if (!t(f.contactNumber)) return 'Nhập số điện thoại.';
@@ -220,25 +220,21 @@ export function validateCustomerForm(f: CustomerForm, opts: { editing: boolean; 
   for (const [i, a] of f.addresses.entries()) {
     if (!hasProvince(a)) return `Địa chỉ ${i + 1} chưa có tỉnh / thành phố.`;
   }
-  // Thông tin xuất hóa đơn: đã điền 1 ô chính thì phải đủ các ô bắt buộc (giống web).
+  // Thông tin xuất hóa đơn: đã điền 1 ô chính thì phải đủ các ô chính (giống web).
+  // Email nhận hóa đơn không bắt buộc.
   const company = f.type === 1;
   const keys = company
     ? ([
         ['taxCode', 'Mã số thuế'],
         ['invoiceAddress', 'Địa chỉ xuất hóa đơn'],
-        ['invoiceEmail', 'Email nhận hóa đơn'],
       ] as const)
     : ([
         ['invoiceBuyerName', 'Tên người mua'],
         ['taxCode', 'Mã số thuế'],
         ['invoiceAddress', 'Địa chỉ xuất hóa đơn'],
       ] as const);
-  const started = keys.some(([k]) => t(f[k]));
-  if (started) {
-    const required = company ? keys : ([...keys, ['invoiceEmail', 'Email nhận hóa đơn']] as const);
-    const missing = required.filter(([k]) => !t(f[k])).map(([, label]) => label);
-    if (missing.length) return `Thông tin xuất hóa đơn còn thiếu: ${missing.join(', ')}.`;
-  }
+  const missing = keys.filter(([k]) => !t(f[k])).map(([, label]) => label);
+  if (missing.length && missing.length < keys.length) return `Thông tin xuất hóa đơn còn thiếu: ${missing.join(', ')}.`;
   if (t(f.invoiceEmail) && !EMAIL_RE.test(t(f.invoiceEmail))) return 'Email nhận hóa đơn không hợp lệ.';
   return null;
 }

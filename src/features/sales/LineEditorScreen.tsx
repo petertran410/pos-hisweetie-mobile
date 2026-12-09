@@ -4,14 +4,23 @@ import { useSession } from '@/core/session';
 import { useState } from 'react';
 import { Alert, ScrollView, StyleSheet, View } from 'react-native';
 import { money, parseQty, percentInput, qty } from '@/core/format';
-import { Button, C, Card, ChipGroup, EmptyState, Icon, MoneyField, QtyField, SheetHeader, TextField, Txt } from '@/ui';
+import { Button, C, Card, ChipGroup, EmptyState, Icon, MoneyField, QtyField, SheetHeader, TextField, toneColors, Txt } from '@/ui';
 import { useProductDetail } from '../products/api';
 import { useLineStock, useProductPriceHistory, type StockCell } from './api';
 import type { CartLine } from './cart';
-import { PriceHistoryCard, StockCard, Thumb, type PriceHistoryState } from './components';
+import { LegacyPriceNote, PriceHistoryCard, StockCard, Thumb, type PriceHistoryState } from './components';
+import {
+  canChooseLineVat,
+  getLineTotal,
+  getLineUnitPrice,
+  getLineVatRate,
+  getSavedLinePrice,
+  LINE_VAT_OPTIONS,
+  toNetUnitPrice,
+} from './lineVat';
 import { useSalePerms, type SalePerms } from './perms';
 import { useSaleScope, useScopedCart } from './scope';
-import { discountAmount, lineTotal } from './totals';
+import { discountAmount } from './totals';
 
 type DiscountKind = 'amount' | 'percent';
 
@@ -36,7 +45,7 @@ export function LineEditorView({
   onOpenProduct?: () => void;
   /** Ảnh thay khi dòng hàng chưa có ảnh (dòng lấy từ đơn / hóa đơn không kèm ảnh). */
   image?: string | null;
-  onSave: (patch: Pick<CartLine, 'quantity' | 'price' | 'discount' | 'note'>) => void;
+  onSave: (patch: Pick<CartLine, 'quantity' | 'price' | 'discount' | 'note' | 'lineVatRate'>) => void;
   onRemove: () => void;
 }) {
   const [quantity, setQuantity] = useState(line.quantity);
@@ -46,17 +55,26 @@ export function LineEditorView({
   // Chữ đang gõ ở ô %, giữ nguyên chữ để gõ được số lẻ ("12." → "12.5").
   const [percentText, setPercentText] = useState('');
   const [note, setNote] = useState(line.note);
+  // GTGT dòng (chỉ SP7601): undefined = chưa chọn.
+  const [lineVatRate, setLineVatRate] = useState(line.lineVatRate);
 
-  const net = Math.max(0, price - discount);
-  const total = lineTotal({ price, quantity, discount: { type: 'amount', value: discount } });
+  // Dòng đang sửa trên màn: giá bán và thành tiền đã gồm GTGT (đơn giá × SL = thành tiền).
+  const draft = { ...line, quantity, price, discount, lineVatRate };
+  const vatChoice = canChooseLineVat(line);
+  const vatOn = getLineVatRate(draft) > 0;
+  const net = Math.max(0, getLineUnitPrice(draft));
+  const total = getLineTotal(draft);
+  const savedDiscount = getSavedLinePrice(draft).discount;
   const unit = line.product.unit ? ` / ${line.product.unit}` : '';
 
-  // Sửa giá bán (giống web): thấp hơn đơn giá thì ghi thành giảm giá, cao hơn thì đổi đơn giá.
+  // Sửa giá bán (giống web): giá gõ đã gồm GTGT → đổi về giá chưa GTGT; thấp hơn
+  // đơn giá thì ghi thành giảm giá, cao hơn thì đổi đơn giá.
   const editNet = (n: number) => {
     if (n <= 0) return;
-    if (n < price) setDiscount(price - n);
+    const typed = toNetUnitPrice(draft, n);
+    if (typed < price) setDiscount(Math.round((price - typed) * 100) / 100);
     else {
-      setPrice(n);
+      setPrice(typed);
       setDiscount(0);
     }
     setPercentText('');
@@ -68,7 +86,7 @@ export function LineEditorView({
         title="Sửa hàng"
         actionLabel="Xong"
         actionDisabled={!(quantity > 0)}
-        onAction={() => onSave({ quantity, price, discount, note: note.trim() })}
+        onAction={() => onSave({ quantity, price, discount, note: note.trim(), lineVatRate })}
       />
       <ScrollView
         contentContainerStyle={styles.content}
@@ -96,12 +114,32 @@ export function LineEditorView({
 
         <QtyField label={`Số lượng${line.product.unit ? ` (${line.product.unit})` : ''}`} value={quantity} onChange={setQuantity} />
 
+        {vatChoice ? (
+          <View style={{ gap: 8 }}>
+            <Txt variant="label" weight="semibold">
+              GTGT
+            </Txt>
+            <ChipGroup
+              fill
+              options={LINE_VAT_OPTIONS}
+              value={lineVatRate == null ? null : lineVatRate === 5 ? '5' : '0'}
+              onChange={(v) => setLineVatRate(Number(v))}
+            />
+            {lineVatRate == null ? (
+              <Txt variant="caption" color={toneColors.warning.fg}>
+                Chọn 0% hoặc 5% trước khi lưu đơn.
+              </Txt>
+            ) : null}
+          </View>
+        ) : null}
+
         <MoneyField
           label={`Giá bán${unit}`}
           value={net}
           onChange={editNet}
           editable={perms.editPrice}
         />
+        <LegacyPriceNote line={draft} />
         {!perms.editPrice ? (
           <Txt variant="caption" color={C.muted}>
             Bạn chưa có quyền sửa giá bán.
@@ -130,7 +168,7 @@ export function LineEditorView({
             />
             {kind === 'amount' ? (
               <MoneyField
-                label="Số tiền giảm"
+                label={vatOn ? 'Số tiền giảm (chưa gồm GTGT)' : 'Số tiền giảm'}
                 value={discount}
                 onChange={(n) => setDiscount(discountAmount(price, { type: 'amount', value: n }))}
               />
@@ -165,9 +203,9 @@ export function LineEditorView({
           <Txt variant="title" numeric>
             {money(total)} ₫
           </Txt>
-          {discount > 0 ? (
+          {savedDiscount > 0 ? (
             <Txt variant="caption" color="#15803D">
-              Đã giảm {money(discount * quantity)} ₫
+              Đã giảm {money(savedDiscount * quantity)} ₫
             </Txt>
           ) : null}
         </Card>

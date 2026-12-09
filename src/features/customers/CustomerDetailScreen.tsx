@@ -113,7 +113,7 @@ function InfoTab({
   return (
     <View style={{ gap: 12 }}>
       <Card style={styles.block}>
-        <KV label="Loại khách" value={d.isCompany ? 'Tổ chức / hộ kinh doanh' : 'Cá nhân'} />
+        <KV label="Loại khách" value={d.isCompany ? 'Tổ chức' : 'Cá nhân/Hộ kinh doanh'} />
         {d.isCompany && d.organization ? <KV label="Tên công ty" value={d.organization} /> : null}
         <KV label="Điện thoại 1" value={d.phone1 ?? '—'} tone={d.phone1 ? undefined : 'muted'} />
         {d.phone2 ? <KV label="Điện thoại 2" value={d.phone2} /> : null}
@@ -400,7 +400,7 @@ export function CustomerDetailView(p: CustomerDetailViewProps) {
                 {d.name}
               </Txt>
               <View style={styles.pills}>
-                <Pill label={d.isCompany ? 'Tổ chức' : 'Cá nhân'} tone="brand" />
+                <Pill label={d.isCompany ? 'Tổ chức' : 'Cá nhân/Hộ KD'} tone="brand" />
                 <Pill label={d.isActive ? 'Hoạt động' : 'Ngừng hoạt động'} tone={d.isActive ? 'success' : 'danger'} />
               </View>
             </View>

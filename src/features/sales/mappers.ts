@@ -112,3 +112,22 @@ export function toPriceHistoryRow(r: RawPriceHistory): PriceHistoryRow {
     quantity: num(r.quantity),
   };
 }
+
+/** 1 hóa đơn có phí ship của khách (màn Giảm giá và phí ship). */
+export interface RawShippingFeeHistory {
+  code?: string | null;
+  date?: string | null;
+  amount?: number | string | null;
+  /** `field`: ô phí giao hàng của hóa đơn; `item`: dòng hàng mã SHIP. */
+  source?: 'field' | 'item' | null;
+}
+
+export interface ShippingFeeHistoryRow {
+  code: string;
+  date: string | null;
+  amount: number;
+}
+
+export function toShippingFeeHistoryRow(r: RawShippingFeeHistory): ShippingFeeHistoryRow {
+  return { code: r.code ?? '', date: r.date ?? null, amount: num(r.amount) };
+}

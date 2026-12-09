@@ -34,6 +34,8 @@ import {
   sampleUser,
 } from '@/features/preview/sample';
 import { InvoiceFromOrderView } from '@/features/orders/InvoiceFromOrderScreen';
+import type { DocLine } from '@/features/orders/api';
+import { DocLineSheet } from '@/features/orders/DocLineSheet';
 import { OrderDetailView } from '@/features/orders/OrderDetailScreen';
 import { OrderEditView } from '@/features/orders/OrderEditScreen';
 import { ORDER_EDIT_SCOPE, startOrderEdit, useOrderEditMeta } from '@/features/orders/editScope';
@@ -239,6 +241,8 @@ function seedCart() {
     customer: c,
     delivery: addressToDelivery(c),
     lines: [
+      // Dòng đầu là mã có GTGT dòng, chưa chọn (màn "sua-hang" mở dòng đầu).
+      { rowId: 'v', product: sampleProducts[6], quantity: 2, price: 120_000, discount: 0, note: '' },
       { rowId: 'a', product: sampleProducts[0], quantity: 2, price: 185_000, discount: 15_000, note: '' },
       { rowId: 'b', product: sampleProducts[1], quantity: 6, price: 96_000, discount: 0, note: 'Giao trước 10h' },
       { rowId: 'c', product: sampleProducts[3], quantity: 1, price: 65_000, discount: 0, note: '' },
@@ -336,6 +340,8 @@ export default function PreviewScreen() {
   const packPermsAll = packPerms(sampleUser);
   const [packFilters, setPackFilters] = useState<PackFilters>(DEFAULT_PACK_FILTERS);
   const [packForm, setPackForm] = useState<{ key: string; form: PackForm } | null>(null);
+  const [docLine, setDocLine] = useState<DocLine | null>(null);
+  const [docLineOpen, setDocLineOpen] = useState(false);
   const [khoForm, setKhoForm] = useState<{ key: string; form: KhoForm } | null>(null);
 
   // Phải chạy trước khi nạp dữ liệu mẫu: rời trang thì giỏ / đơn nháp / đơn đang xử lý trở lại như cũ.
@@ -520,6 +526,15 @@ export default function PreviewScreen() {
         initialDiscount={cart.orderDiscount}
         initialShipping={cart.shippingFee}
         canDiscount
+        shippingHistory={{
+          rows: [
+            { code: 'HD118402', date: '2026-11-21T03:00:00.000Z', amount: 35_000 },
+            { code: 'HD117894', date: '2026-11-04T03:00:00.000Z', amount: 30_000 },
+            { code: 'HD112003', date: '2026-10-12T03:00:00.000Z', amount: 50_000 },
+          ],
+          loading: false,
+          onRetry: noop,
+        }}
         onSave={toView('gio-hang')}
       />
     );
@@ -600,29 +615,54 @@ export default function PreviewScreen() {
         onCancel={toView('don-hang')}
       />
     );
-  if (man === 'chi-tiet-don' || man === 'chi-tiet-hd')
+  if (man === 'chi-tiet-don' || man === 'chi-tiet-hd') {
+    const doc = man === 'chi-tiet-hd' ? sampleInvoiceDetail : sampleDocDetail;
     return (
-      <OrderDetailView
-        doc={man === 'chi-tiet-hd' ? sampleInvoiceDetail : sampleDocDetail}
-        canPrint
-        onPrint={toView('phieu-in')}
-        onOpenOrder={noop}
-        onOpenInvoice={noop}
-        onViewCustomer={toView('ct-kh')}
-        onOpenProduct={noop}
-        onEditCustomer={toView('sua-kh')}
-        actions={{
-          canProcess: true,
-          onProcess: toView(man === 'chi-tiet-hd' ? 'xu-ly-hd' : 'xu-ly'),
-          canChangeStatus: true,
-          canComplete: true,
-          canCancel: true,
-          onChangeStatus: noop,
-          onComplete: noop,
-          onCancel: noop,
-        }}
-      />
+      <>
+        <OrderDetailView
+          doc={doc}
+          canPrint
+          onPrint={toView('phieu-in')}
+          onOpenOrder={noop}
+          onOpenInvoice={noop}
+          onViewCustomer={toView('ct-kh')}
+          onOpenLine={(l) => {
+            setDocLine(l);
+            setDocLineOpen(true);
+          }}
+          onEditCustomer={toView('sua-kh')}
+          actions={{
+            canProcess: true,
+            onProcess: toView(man === 'chi-tiet-hd' ? 'xu-ly-hd' : 'xu-ly'),
+            canChangeStatus: true,
+            canComplete: true,
+            canCancel: true,
+            onChangeStatus: noop,
+            onComplete: noop,
+            onCancel: noop,
+          }}
+        />
+        <DocLineSheet
+          visible={docLineOpen}
+          kind={doc.kind}
+          line={docLine}
+          history={{
+            rows: [
+              { code: doc.kind === 'invoice' ? doc.code : 'HD000198', date: '2026-11-21T03:00:00.000Z', finalPrice: 170_000, discount: 15_000, quantity: 3 },
+              { code: 'HD000187', date: '2026-11-04T03:00:00.000Z', finalPrice: 185_000, discount: 0, quantity: 2 },
+              { code: 'HD000152', date: '2026-10-12T03:00:00.000Z', finalPrice: 180_000, discount: 5_000, quantity: 5 },
+            ],
+            loading: false,
+            onRetry: noop,
+          }}
+          currentCode={doc.kind === 'invoice' ? doc.code : undefined}
+          historyEmpty={`Khách chưa mua món này tại ${doc.branchName ?? 'chi nhánh của chứng từ'}`}
+          onOpenProduct={noop}
+          onClose={() => setDocLineOpen(false)}
+        />
+      </>
     );
+  }
   if ((man === 'xu-ly' || man === 'xu-ly-km' || man === 'xu-ly-hd') && editMeta)
     return (
       <SaleScopeProvider value={ORDER_EDIT_SCOPE}>

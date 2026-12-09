@@ -3,10 +3,18 @@ import { LinearGradient } from 'expo-linear-gradient';
 import type { ReactNode } from 'react';
 import { ActivityIndicator, StyleSheet, View } from 'react-native';
 import { dateVN, money, qty } from '@/core/format';
-import { C, Card, Divider, gradients, Icon, Pill, PressableScale, QtyStepper, radius, shadow, toneColors, Txt } from '@/ui';
+import { C, Card, Divider, gradients, Icon, Pill, PressableScale, QtyStepper, radius, shadow, toneColors, Txt, type Tone } from '@/ui';
 import type { CartLine, SaleProduct } from './cart';
+import {
+  canChooseLineVat,
+  getLineListPrice,
+  getLineReducedPrice,
+  getLineUnitPrice,
+  getSavedLinePrice,
+  LINE_PRICE_REDUCTION_PERCENT,
+} from './lineVat';
 import type { StockCell } from './api';
-import type { PriceHistoryRow } from './mappers';
+import type { PriceHistoryRow, ShippingFeeHistoryRow } from './mappers';
 import { mediaUri } from '@/core/config';
 
 /** Ảnh sản phẩm (chỉ nhận https ở bản phát hành); không có ảnh thì hiện biểu tượng. */
@@ -166,15 +174,39 @@ export function CartBar({
 }
 
 /** Nhãn của dòng lấy từ đơn: quà tặng, mua ưu đãi, bục rách, cận date. */
-function lineTags(line: CartLine): { label: string; gift: boolean }[] {
+type LineTag = { label: string; tone: Tone };
+
+function lineTags(line: CartLine): LineTag[] {
   const o = line.origin;
-  if (!o) return [];
-  return [
-    o.lineType === 'gift' ? { label: 'Quà tặng', gift: true } : null,
-    o.lineType === 'discounted_buy' ? { label: 'Mua ưu đãi', gift: true } : null,
-    o.conditionType === 'damaged' ? { label: 'Bục rách', gift: false } : null,
-    o.conditionType === 'near_expiry' ? { label: 'Cận date', gift: false } : null,
-  ].filter((t): t is { label: string; gift: boolean } => !!t);
+  const vat: LineTag | null = canChooseLineVat(line)
+    ? line.lineVatRate == null
+      ? { label: 'Chưa chọn GTGT', tone: 'warning' }
+      : { label: `GTGT ${line.lineVatRate}%`, tone: 'info' }
+    : null;
+  const tags: (LineTag | null)[] = [
+    o?.lineType === 'gift' ? { label: 'Quà tặng', tone: 'success' } : null,
+    o?.lineType === 'discounted_buy' ? { label: 'Mua ưu đãi', tone: 'success' } : null,
+    o?.conditionType === 'damaged' ? { label: 'Bục rách', tone: 'warning' } : null,
+    o?.conditionType === 'near_expiry' ? { label: 'Cận date', tone: 'warning' } : null,
+    vat,
+  ];
+  return tags.filter((t): t is LineTag => !!t);
+}
+
+/** "Giá cũ ~~120,000~~ → trước VAT 8%: 111,111.11" cho dòng chứng từ cũ; không phải dòng cũ thì không hiện. */
+export function LegacyPriceNote({ line }: { line: CartLine }) {
+  const list = getLineListPrice(line);
+  const reduced = getLineReducedPrice(line);
+  if (list == null || reduced == null) return null;
+  return (
+    <Txt variant="caption" color={C.muted} numeric>
+      Giá cũ{' '}
+      <Txt variant="caption" color={C.faint} style={styles.strike}>
+        {money(list)}
+      </Txt>{' '}
+      → trước VAT {LINE_PRICE_REDUCTION_PERCENT}%: {money(reduced)}
+    </Txt>
+  );
 }
 
 /**
@@ -196,7 +228,9 @@ export function LineRow({
   onRemove?: () => void;
   locked?: boolean;
 }) {
-  const net = line.price - line.discount;
+  // Giá đã gồm GTGT dòng (đơn giá × SL = thành tiền).
+  const saved = getSavedLinePrice(line);
+  const net = getLineUnitPrice(line);
   const tags = lineTags(line);
   return (
     <View style={styles.line}>
@@ -212,23 +246,24 @@ export function LineRow({
         {tags.length ? (
           <View style={styles.tags}>
             {tags.map((t) => (
-              <Pill key={t.label} label={t.label} tone={t.gift ? 'success' : 'warning'} />
+              <Pill key={t.label} label={t.label} tone={t.tone} />
             ))}
           </View>
         ) : null}
         <Txt variant="caption" color={C.muted} numeric>
-          {line.discount > 0 ? (
+          {saved.discount > 0 ? (
             <>
               <Txt variant="caption" color={C.faint} style={styles.strike}>
-                {money(line.price)}
+                {money(saved.price)}
               </Txt>{' '}
               {money(net)}
             </>
           ) : (
-            money(line.price)
+            money(saved.price)
           )}
           {line.product.unit ? ` / ${line.product.unit}` : ''}
         </Txt>
+        <LegacyPriceNote line={line} />
         {line.note ? (
           <Txt variant="caption" color={C.muted} numberOfLines={1}>
             Ghi chú: {line.note}
@@ -337,73 +372,144 @@ export function StockCard({ cells, unit }: { cells: StockCell[]; unit?: string |
   );
 }
 
-export interface PriceHistoryState {
-  rows: PriceHistoryRow[];
+interface HistoryState<R> {
+  rows: R[];
   loading: boolean;
   error?: unknown;
   onRetry: () => void;
 }
 
-/** Giá khách đã mua món này ở 5 hóa đơn gần nhất (màn Sửa hàng). */
-export function PriceHistoryCard({ rows, loading, error, onRetry }: PriceHistoryState) {
+export type PriceHistoryState = HistoryState<PriceHistoryRow>;
+export type ShippingFeeHistoryState = HistoryState<ShippingFeeHistoryRow>;
+
+/** Khung chung của thẻ lịch sử: tiêu đề, đang tải, lỗi (bấm để thử lại), trống, rồi từng hóa đơn. */
+function HistoryCard<R extends { code: string }>({
+  title,
+  subject,
+  empty,
+  rows,
+  loading,
+  error,
+  onRetry,
+  renderRow,
+}: HistoryState<R> & {
+  title: string;
+  /** "lịch sử giá" → "Đang tải lịch sử giá…", "Không tải được lịch sử giá…". */
+  subject: string;
+  empty: string;
+  renderRow: (r: R) => ReactNode;
+}) {
   return (
     <View style={{ gap: 8 }}>
       <Txt variant="label" weight="semibold">
-        Lịch sử giá 5 hóa đơn gần nhất
+        {title}
       </Txt>
       <Card style={{ paddingVertical: 2 }}>
         {loading ? (
           <View style={styles.historyMsg}>
             <ActivityIndicator size="small" color={C.brand} />
             <Txt variant="caption" color={C.muted}>
-              Đang tải lịch sử giá…
+              Đang tải {subject}…
             </Txt>
           </View>
         ) : error ? (
           <PressableScale onPress={onRetry} accessibilityRole="button" scaleTo={0.98} style={styles.historyMsg}>
             <Icon name="refresh-cw" size={16} color={C.brand} />
             <Txt variant="caption" color={C.brand} weight="semibold">
-              Không tải được lịch sử giá. Bấm để thử lại
+              Không tải được {subject}. Bấm để thử lại
             </Txt>
           </PressableScale>
         ) : !rows.length ? (
           <View style={styles.historyMsg}>
             <Txt variant="caption" color={C.muted}>
-              Khách chưa mua món này tại chi nhánh đang chọn
+              {empty}
             </Txt>
           </View>
         ) : (
           rows.map((r, i) => (
             <View key={`${r.code}-${i}`}>
               {i ? <Divider inset={14} /> : null}
-              <View
-                accessible
-                accessibilityLabel={`${r.code}, ${dateVN(r.date)}, giá ${money(r.finalPrice)} đồng${r.discount > 0 ? `, đã giảm ${money(r.discount)}` : ''}, số lượng ${qty(r.quantity)}`}
-                style={styles.historyRow}>
-                <View style={{ flex: 1, gap: 2 }}>
-                  <Txt variant="body" weight="semibold" numeric numberOfLines={1}>
-                    {r.code}
-                  </Txt>
-                  <Txt variant="caption" color={C.muted} numeric numberOfLines={1}>
-                    {[dateVN(r.date), `SL ${qty(r.quantity)}`].filter(Boolean).join(' · ')}
-                  </Txt>
-                </View>
-                <View style={{ alignItems: 'flex-end', gap: 2 }}>
-                  <Txt variant="body" weight="bold" numeric>
-                    {money(r.finalPrice)}
-                  </Txt>
-                  {r.discount > 0 ? (
-                    <Txt variant="caption" color={C.muted} numeric>
-                      (-{money(r.discount)})
-                    </Txt>
-                  ) : null}
-                </View>
-              </View>
+              {renderRow(r)}
             </View>
           ))
         )}
       </Card>
     </View>
+  );
+}
+
+/** Giá khách đã mua món này ở 5 hóa đơn gần nhất (màn Sửa hàng, sheet dòng hàng của chi tiết chứng từ). */
+export function PriceHistoryCard({
+  currentCode,
+  empty = 'Khách chưa mua món này tại chi nhánh đang chọn',
+  ...state
+}: PriceHistoryState & {
+  /** Hóa đơn đang xem: dòng trùng mã được gắn nhãn "Hóa đơn này". */
+  currentCode?: string;
+  empty?: string;
+}) {
+  return (
+    <HistoryCard
+      {...state}
+      title="Lịch sử giá 5 hóa đơn gần nhất"
+      subject="lịch sử giá"
+      empty={empty}
+      renderRow={(r) => (
+        <View
+          accessible
+          accessibilityLabel={`${r.code}${r.code === currentCode ? ' (hóa đơn này)' : ''}, ${dateVN(r.date)}, giá ${money(r.finalPrice)} đồng${r.discount > 0 ? `, đã giảm ${money(r.discount)}` : ''}, số lượng ${qty(r.quantity)}`}
+          style={styles.historyRow}>
+          <View style={{ flex: 1, gap: 2 }}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+              <Txt variant="body" weight="semibold" numeric numberOfLines={1} style={{ flexShrink: 1 }}>
+                {r.code}
+              </Txt>
+              {currentCode && r.code === currentCode ? <Pill label="Hóa đơn này" tone="brand" /> : null}
+            </View>
+            <Txt variant="caption" color={C.muted} numeric numberOfLines={1}>
+              {[dateVN(r.date), `SL ${qty(r.quantity)}`].filter(Boolean).join(' · ')}
+            </Txt>
+          </View>
+          <View style={{ alignItems: 'flex-end', gap: 2 }}>
+            <Txt variant="body" weight="bold" numeric>
+              {money(r.finalPrice)}
+            </Txt>
+            {r.discount > 0 ? (
+              <Txt variant="caption" color={C.muted} numeric>
+                (-{money(r.discount)})
+              </Txt>
+            ) : null}
+          </View>
+        </View>
+      )}
+    />
+  );
+}
+
+/** Phí ship ở 5 hóa đơn gần nhất có phí ship của khách, mọi chi nhánh (màn Giảm giá và phí ship). */
+export function ShippingFeeHistoryCard(state: ShippingFeeHistoryState) {
+  return (
+    <HistoryCard
+      {...state}
+      title="Phí ship 5 lần gần nhất"
+      subject="lịch sử phí ship"
+      empty="Khách chưa có hóa đơn nào tính phí ship"
+      renderRow={(r) => (
+        <View accessible accessibilityLabel={`${r.code}, ${dateVN(r.date)}, phí ship ${money(r.amount)} đồng`} style={styles.historyRow}>
+          <View style={{ flex: 1, gap: 2 }}>
+            <Txt variant="body" weight="semibold" numeric numberOfLines={1}>
+              {r.code}
+            </Txt>
+            <Txt variant="caption" color={C.muted} numeric numberOfLines={1}>
+              {dateVN(r.date)}
+            </Txt>
+          </View>
+          <Txt variant="body" weight="bold" numeric>
+            {money(r.amount)}
+          </Txt>
+        </View>
+      )}
+    />
   );
 }
 

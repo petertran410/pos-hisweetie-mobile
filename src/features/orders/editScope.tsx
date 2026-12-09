@@ -83,7 +83,8 @@ export function markEditOpen() {
  */
 export function confirmReplaceEdit(): Promise<boolean> {
   const meta = useOrderEditMeta.getState().meta;
-  const dirty = openEdits > 0 && !!meta && editChanges(useOrderEditCart.getState(), meta.original).any;
+  // So với đơn lúc mở như đang hiện (dòng cũ tự trừ 8% không tính là đang sửa dở).
+  const dirty = openEdits > 0 && !!meta && editChanges(useOrderEditCart.getState(), meta.opened).any;
   if (!dirty || !meta) return Promise.resolve(true);
   return new Promise((resolve) => {
     Alert.alert(

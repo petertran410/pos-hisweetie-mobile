@@ -26,8 +26,8 @@ import { addressLine, addressTitle, customerPerms, type CustomerPerms } from './
 export type FormPick = 'parent' | 'groups' | 'salePic';
 
 const TYPES: { value: '0' | '1'; label: string }[] = [
-  { value: '0', label: 'Cá nhân' },
-  { value: '1', label: 'Tổ chức / Hộ KD' },
+  { value: '0', label: 'Cá nhân/Hộ KD' },
+  { value: '1', label: 'Tổ chức' },
 ];
 
 function AddressItem({ a, index, onPress }: { a: AddressForm; index: number; onPress: () => void }) {
@@ -193,7 +193,7 @@ export function CustomerFormView(p: CustomerFormViewProps) {
         </PressableScale>
       </FormCard>
 
-      <FormCard title="Thông tin xuất hóa đơn" hint={company ? 'Điền MST thì cần thêm địa chỉ và email nhận hóa đơn.' : 'Điền 1 ô chính thì cần đủ người mua, MST, địa chỉ và email.'}>
+      <FormCard title="Thông tin xuất hóa đơn" hint={company ? 'Điền MST hoặc địa chỉ thì cần đủ cả 2. Email không bắt buộc.' : 'Điền 1 ô chính thì cần đủ người mua, MST và địa chỉ. Email không bắt buộc.'}>
         <TextRow
           label="MST"
           value={form.taxCode}
@@ -236,6 +236,7 @@ export function CustomerFormView(p: CustomerFormViewProps) {
           label="Email nhận"
           value={form.invoiceEmail}
           onChange={(t) => p.onChange({ invoiceEmail: t })}
+          placeholder="Không bắt buộc"
           autoCapitalize="none"
           keyboardType="email-address"
         />

@@ -6,9 +6,11 @@ import {
   toPriceHistoryRow,
   toSaleCustomer,
   toSaleProduct,
+  toShippingFeeHistoryRow,
   type RawCustomer,
   type RawPriceHistory,
   type RawProduct,
+  type RawShippingFeeHistory,
 } from './mappers';
 
 /** Prisma Decimal về dạng chuỗi → số. */
@@ -155,9 +157,17 @@ export function useCustomerSearch(search: string) {
 /**
  * Giá khách đã mua món này ở 5 hóa đơn gần nhất tại chi nhánh đang chọn
  * (giống nút lịch sử giá trên dòng hàng của web POS).
+ * `branch`: lọc theo chi nhánh khác (chi tiết chứng từ dùng chi nhánh của
+ * chứng từ; `null` = mọi chi nhánh). Không truyền = chi nhánh đang chọn.
  */
-export function useProductPriceHistory(customerId: number | null | undefined, productId: number, enabled: boolean) {
-  const branchId = useSession((s) => s.branchId);
+export function useProductPriceHistory(
+  customerId: number | null | undefined,
+  productId: number,
+  enabled: boolean,
+  branch?: number | null,
+) {
+  const sessionBranchId = useSession((s) => s.branchId);
+  const branchId = branch === undefined ? sessionBranchId : branch;
   return useQuery({
     queryKey: ['sales', 'price-history', customerId ?? 0, productId, branchId],
     enabled: enabled && !!customerId && productId > 0,
@@ -171,6 +181,22 @@ export function useProductPriceHistory(customerId: number | null | undefined, pr
       return (rows ?? []).map(toPriceHistoryRow);
     },
     staleTime: 30_000,
+  });
+}
+
+/**
+ * Phí ship 5 hóa đơn gần nhất có phí ship của khách, mọi chi nhánh
+ * (giống biểu tượng ⓘ cạnh ô phí ship của web POS). API cần quyền xem khách hàng.
+ */
+export function useShippingFeeHistory(customerId: number | null | undefined, enabled: boolean) {
+  return useQuery({
+    queryKey: ['sales', 'shipping-fee-history', customerId ?? 0],
+    enabled: enabled && !!customerId,
+    queryFn: async () => {
+      const rows = await http.get<RawShippingFeeHistory[]>(`/customers/${customerId}/shipping-fee-history`);
+      return (rows ?? []).map(toShippingFeeHistoryRow);
+    },
+    staleTime: 60_000,
   });
 }
 
