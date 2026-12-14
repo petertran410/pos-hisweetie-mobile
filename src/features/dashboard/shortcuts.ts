@@ -8,7 +8,7 @@ export interface ShortcutDef {
   color: AccentName;
   /** Chỉ cần 1 trong các quyền (giống web). */
   permissions: string[];
-  /** Đường dẫn khi chức năng đã có; chưa có thì `undefined` (hiện "Sắp có"). */
+  /** Đường dẫn khi chức năng đã có; chưa có thì `undefined` (ẩn khỏi tab Thêm). */
   href?: string;
 }
 
