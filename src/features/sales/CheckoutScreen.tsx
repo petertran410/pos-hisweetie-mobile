@@ -47,6 +47,7 @@ import {
 } from './api';
 import { cartTotals, useCart, type PayKind, type SaleMode } from './cart';
 import { LineRow, SumRow } from './components';
+import { eventBannerMessage, eventStockProblem, sellingByProduct, useSalesEventContext, type ActiveSalesEvent, type EventStock } from './salesEvent';
 import { closeDraft, draftLabel, useDrafts } from './drafts';
 import { buildInvoicePayload, buildOrderPayload, paymentNoteOf, validateCheckout } from './payload';
 import { useSalePerms, type SalePerms } from './perms';
@@ -79,6 +80,10 @@ export function allowedMode(perms: Pick<SalePerms, 'order' | 'invoice'>, wanted:
 
 export interface CheckoutViewProps {
   perms: SalePerms;
+  /** Bán hàng sự kiện đang áp cho giỏ (theo khách + chi nhánh). */
+  salesEvent?: ActiveSalesEvent | null;
+  /** Tồn phiếu sự kiện theo sản phẩm. */
+  eventStock?: EventStock | null;
   bankAccounts?: BankAccount[];
   promotions?: EligiblePromotion[];
   submitting?: boolean;
@@ -349,6 +354,7 @@ export function CheckoutView(p: CheckoutViewProps) {
   const t = cartTotals(cart);
   const canSwitch = p.perms.order && p.perms.invoice;
   const action = mode === 'order' ? 'Tạo đơn hàng' : 'Tạo hóa đơn';
+  const selling = sellingByProduct(cart.lines);
 
   const footer = cart.lines.length ? (
     <View style={styles.footer}>
@@ -405,6 +411,10 @@ export function CheckoutView(p: CheckoutViewProps) {
         />
       </Section>
 
+      {p.salesEvent ? (
+        <Banner tone="warning" icon="calendar-range" title={`Sự kiện ${p.salesEvent.name}`} message={eventBannerMessage(p.salesEvent)} />
+      ) : null}
+
       {cart.lines.length === 0 ? (
         <Section index={1} title="Hàng hóa">
           <EmptyState
@@ -425,6 +435,11 @@ export function CheckoutView(p: CheckoutViewProps) {
                   <LineRow
                     line={l}
                     total={getLineTotal(l)}
+                    eventStock={
+                      p.eventStock
+                        ? { remaining: p.eventStock.get(l.product.id)?.remaining ?? 0, selling: selling.get(l.product.id) ?? 0 }
+                        : null
+                    }
                     onPress={() => p.onOpenLine(l.rowId)}
                     onChangeQty={(n) => cart.setQuantity(l.rowId, n)}
                     onRemove={() =>
@@ -510,6 +525,7 @@ export default function CheckoutScreen() {
   const editor = useCustomerEditor();
 
   const banks = useBankAccounts(perms.viewPayment && payKind === 'transfer' && paidAmount > 0);
+  const salesEvent = useSalesEventContext();
   const promos = usePromotionCheck(
     {
       customerId: customer?.id,
@@ -534,6 +550,20 @@ export default function CheckoutScreen() {
 
     busyRef.current = true;
     setBusy(true);
+    // Bán hàng sự kiện: lấy tồn phiếu mới nhất rồi chặn hàng ngoài phiếu / vượt tồn.
+    try {
+      const stock = await salesEvent.fresh();
+      const bad = stock ? eventStockProblem(state.lines, stock) : null;
+      if (bad) {
+        busyRef.current = false;
+        setBusy(false);
+        return toast.error(bad);
+      }
+    } catch (e) {
+      busyRef.current = false;
+      setBusy(false);
+      return toast.error(errorMessage(e));
+    }
     const paid = perms.viewPayment ? cart.paidAmount : 0;
     const ctx = { branchId: branchId as number, userId: user.id, paid };
     let sale: LastSale;
@@ -596,6 +626,7 @@ export default function CheckoutScreen() {
     closeDraft(draftId, { mode: cart.mode, priceBookId: cart.priceBookId, priceBookName: cart.priceBookName });
     void qc.invalidateQueries({ queryKey: ['dashboard'] });
     void qc.invalidateQueries({ queryKey: ['sales', 'products'] });
+    void qc.invalidateQueries({ queryKey: ['sales', 'event-stock'] });
     busyRef.current = false;
     setBusy(false);
     router.replace('/ban-hang/xong');
@@ -604,6 +635,8 @@ export default function CheckoutScreen() {
   return (
     <CheckoutView
       perms={perms}
+      salesEvent={salesEvent.event}
+      eventStock={salesEvent.stock}
       bankAccounts={banks.data}
       promotions={promos.data}
       submitting={busy}

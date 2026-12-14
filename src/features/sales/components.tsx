@@ -33,12 +33,21 @@ export function Thumb({ uri, size = 52 }: { uri?: string | null; size?: number }
 }
 
 /** "Tồn 42 gói" — đỏ khi hết/âm. */
-export function StockText({ onHand, unit }: { onHand?: number | null; unit?: string | null }) {
+export function StockText({
+  onHand,
+  unit,
+  label = 'Tồn',
+}: {
+  onHand?: number | null;
+  unit?: string | null;
+  /** "Tồn phiếu" khi bán hàng sự kiện. */
+  label?: string;
+}) {
   if (onHand === null || onHand === undefined) return null;
   const bad = onHand <= 0;
   return (
     <Txt variant="caption" color={bad ? '#B91C1C' : C.muted} numeric>
-      {bad ? `Hết hàng (${qty(onHand)})` : `Tồn ${qty(onHand)}${unit ? ` ${unit}` : ''}`}
+      {bad ? `${label === 'Tồn' ? 'Hết hàng' : `Hết ${label.toLowerCase()}`} (${qty(onHand)})` : `${label} ${qty(onHand)}${unit ? ` ${unit}` : ''}`}
     </Txt>
   );
 }
@@ -73,11 +82,14 @@ export function ProductRow({
   onChangeQty,
   onEdit,
   onRemove,
+  stockLabel,
 }: {
   product: SaleProduct;
   price: number;
   inCart: number;
   showStock: boolean;
+  /** Nhãn số tồn ("Tồn phiếu" khi bán hàng sự kiện). */
+  stockLabel?: string;
   onAdd: () => void;
   onChangeQty: (n: number) => void;
   onEdit?: () => void;
@@ -100,7 +112,7 @@ export function ProductRow({
             {product.code}
             {product.unit ? ` · ${product.unit}` : ''}
           </Txt>
-          {showStock ? <StockText onHand={product.onHand} unit={product.unit} /> : null}
+          {showStock ? <StockText onHand={product.onHand} unit={product.unit} label={stockLabel} /> : null}
           {edit ? (
             <Txt variant="caption" weight="semibold" color={C.brand}>
               Sửa
@@ -220,6 +232,7 @@ export function LineRow({
   onChangeQty,
   onRemove,
   locked,
+  eventStock,
 }: {
   line: CartLine;
   total: number;
@@ -227,6 +240,8 @@ export function LineRow({
   onChangeQty: (n: number) => void;
   onRemove?: () => void;
   locked?: boolean;
+  /** Bán hàng sự kiện: tồn phiếu còn lại và tổng SL đang bán của sản phẩm này. */
+  eventStock?: { remaining: number; selling: number } | null;
 }) {
   // Giá đã gồm GTGT dòng (đơn giá × SL = thành tiền).
   const saved = getSavedLinePrice(line);
@@ -264,6 +279,16 @@ export function LineRow({
           {line.product.unit ? ` / ${line.product.unit}` : ''}
         </Txt>
         <LegacyPriceNote line={line} />
+        {eventStock ? (
+          <Txt
+            variant="caption"
+            weight={eventStock.selling > eventStock.remaining ? 'semibold' : undefined}
+            color={eventStock.selling > eventStock.remaining ? '#B91C1C' : C.muted}
+            numeric>
+            Tồn phiếu {qty(Math.max(0, eventStock.remaining))} · đang bán {qty(eventStock.selling)}
+            {eventStock.selling > eventStock.remaining ? ' — vượt tồn phiếu' : ''}
+          </Txt>
+        ) : null}
         {line.note ? (
           <Txt variant="caption" color={C.muted} numberOfLines={1}>
             Ghi chú: {line.note}

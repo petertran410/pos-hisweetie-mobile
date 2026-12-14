@@ -31,10 +31,13 @@ interface Page<T> {
 }
 
 /** Danh sách hàng bán được tại chi nhánh, tìm theo tên/mã, tải thêm khi cuộn. */
-export function useSaleProducts(search: string, opts: { priceBookId?: number | null; onlyInPriceBook?: boolean }) {
+export function useSaleProducts(
+  search: string,
+  opts: { priceBookId?: number | null; onlyInPriceBook?: boolean; salesEventId?: number | null },
+) {
   const branchId = useSession((s) => s.branchId);
   return useInfiniteQuery({
-    queryKey: ['sales', 'products', branchId, search, opts.priceBookId ?? 0, !!opts.onlyInPriceBook],
+    queryKey: ['sales', 'products', branchId, search, opts.priceBookId ?? 0, !!opts.onlyInPriceBook, opts.salesEventId ?? 0],
     initialPageParam: 1,
     queryFn: async ({ pageParam }) => {
       const res = await http.get<Page<RawProduct>>('/products', {
@@ -44,6 +47,8 @@ export function useSaleProducts(search: string, opts: { priceBookId?: number | n
         branchId: branchId ?? undefined,
         isActive: true,
         isDirectSale: true,
+        // Bán hàng sự kiện: chỉ hàng trong phiếu chuyển của sự kiện
+        salesEventId: opts.salesEventId ?? undefined,
         priceBookId: opts.onlyInPriceBook && opts.priceBookId ? opts.priceBookId : undefined,
         onlyInPriceBook: opts.onlyInPriceBook && opts.priceBookId ? true : undefined,
       });
