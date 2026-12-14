@@ -8,6 +8,7 @@ import { currentBranch, signOut, useSession } from '@/core/session';
 import { ActionCard, Appear, Avatar, Button, C, Card, gradients, InfoRow, Page, Section, TitleHeader, toast, Txt } from '@/ui';
 import { allowedShortcuts } from '../dashboard/shortcuts';
 import { applyAppUpdate, checkForAppUpdate, useAppUpdate } from './appUpdate';
+import { PrivacyLink } from './PrivacyLink';
 import { useTabNavigation } from './tabNavigation';
 
 /** Chức năng xem ở tab Thêm (những gì không có trên thanh tab). */
@@ -47,8 +48,9 @@ export interface MoreViewProps {
 }
 
 export function MoreView({ user, branchName, canSwitchBranch, hiddenTabKeys, onOpenBranch, onOpen, onSignOut, update }: MoreViewProps) {
+  // Chức năng chưa làm (không có `href`) thì ẩn: store từ chối app còn mục "sắp có".
   const items = allowedShortcuts(user).filter(
-    (s) => (MORE_KEYS as readonly string[]).includes(s.key) && (!TAB_KEYS.includes(s.key) || hiddenTabKeys.includes(s.key)),
+    (s) => !!s.href && (MORE_KEYS as readonly string[]).includes(s.key) && (!TAB_KEYS.includes(s.key) || hiddenTabKeys.includes(s.key)),
   );
 
   return (
@@ -94,7 +96,6 @@ export function MoreView({ user, branchName, canSwitchBranch, hiddenTabKeys, onO
                 color={item.color}
                 title={item.label.replace('\n', ' ')}
                 subtitle={DESCRIPTIONS[item.key]}
-                badge={item.href ? undefined : 'Sắp có'}
                 onPress={() => onOpen(item.key, item.href)}
               />
             ))}
@@ -130,8 +131,9 @@ export function MoreView({ user, branchName, canSwitchBranch, hiddenTabKeys, onO
         ) : null}
       </Section>
 
-      <View style={{ marginTop: 24 }}>
+      <View style={{ marginTop: 24, gap: 10 }}>
         <Button title="Đăng xuất" icon="log-out" variant="danger" onPress={onSignOut} />
+        <PrivacyLink />
       </View>
     </Page>
   );
@@ -160,7 +162,6 @@ export default function MoreScreen() {
       onOpenBranch={() => router.push('/chi-nhanh')}
       onOpen={(_key, href) => {
         if (href) router.navigate(href as never);
-        else toast.info('Chức năng này sẽ có ở bản cập nhật tới');
       }}
       onSignOut={confirmSignOut}
       update={

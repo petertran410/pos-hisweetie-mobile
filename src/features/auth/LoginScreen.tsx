@@ -5,6 +5,7 @@ import Animated, { LinearTransition, ZoomIn } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { errorMessage } from '@/core/http';
 import { canUseLarkApp, signInWithLark, signInWithPassword, useSession } from '@/core/session';
+import { PrivacyLink } from '@/features/shell/PrivacyLink';
 import { Banner, Button, C, Card, gentleEntering, Icon, PageBackground, TextField, Txt } from '@/ui';
 import { easeOut } from '@/ui/motion';
 import { Logo } from './Logo';
@@ -179,6 +180,7 @@ export default function LoginScreen() {
             )}
           </Card>
           </Animated.View>
+          <PrivacyLink />
         </ScrollView>
       </KeyboardAvoidingView>
     </View>

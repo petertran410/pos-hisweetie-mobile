@@ -27,6 +27,16 @@ export const API_ORIGIN = API_URL.replace(/\/api$/, "");
 
 export const APP_VERSION = Constants.expoConfig?.version ?? "1.0.0";
 
+/**
+ * Trang chính sách quyền riêng tư trên web (App Store / Google Play bắt buộc mở
+ * được từ trong app). Thiếu hoặc không phải https ở bản phát hành thì ẩn link.
+ */
+const privacyUrl = process.env.EXPO_PUBLIC_PRIVACY_URL?.trim();
+export const PRIVACY_URL =
+  privacyUrl && (privacyUrl.startsWith("https://") || (__DEV__ && privacyUrl.startsWith("http://")))
+    ? privacyUrl
+    : undefined;
+
 /** Backend nhận diện app qua chuỗi này (danh sách "Thiết bị đăng nhập"). */
 export const USER_AGENT = `HiSweetiePOS/${APP_VERSION} (iPhone; iOS ${String(Platform.Version)})`;
 

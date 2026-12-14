@@ -10,6 +10,8 @@ Dự án dùng **Yarn 1** (`yarn.lock`), giống web và backend. Đừng dùng 
 2. Tạo file `.env` từ mẫu: `cp .env.example .env`, rồi điền `EXPO_PUBLIC_API_URL`
 3. Chạy: `yarn start` (xóa bộ nhớ đệm: `yarn start -c`), mở bằng app **Expo Go** trên iPhone (cùng Wi‑Fi với máy tính)
 
+Link "Chính sách quyền riêng tư" (màn đăng nhập và tab Thêm) lấy từ biến `EXPO_PUBLIC_PRIVACY_URL`: đặt trong `.env` và trong biến môi trường EAS của kênh `preview`, `production`, giá trị là địa chỉ trang `/chinh-sach-bao-mat` của web (bản phát hành phải là `https://`). Thiếu biến này thì app ẩn link và bản nộp lên store sẽ bị từ chối.
+
 Thêm thư viện: `npx expo install <tên>` (tự chọn bản hợp với Expo SDK và tự dùng yarn).
 
 Yarn 1 không tự cài thư viện "peer" như npm, nên các thư viện peer cần thiết (`@expo/log-box`, `@expo/metro-runtime`, `@babel/runtime`, `@babel/core`...) được khai báo thẳng trong `package.json`. Sau khi thêm thư viện mới, chạy `yarn install` và xem dòng `unmet peer dependency`.
