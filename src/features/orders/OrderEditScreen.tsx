@@ -23,6 +23,14 @@ import { CustomerCard, DeliveryCard } from '@/features/sales/CheckoutScreen';
 import { LineRow, SumRow } from '@/features/sales/components';
 import { useSalePerms, type SalePerms } from '@/features/sales/perms';
 import { useSaleScope, useScopedCart } from '@/features/sales/scope';
+import {
+  eventBannerMessage,
+  eventStockProblem,
+  sellingByProduct,
+  useSalesEventContext,
+  type ActiveSalesEvent,
+  type EventStock,
+} from '@/features/sales/salesEvent';
 import { getLineTotal, getSavedLinePrice } from '@/features/sales/lineVat';
 import {
   Banner,
@@ -67,6 +75,10 @@ export type EditBusy = 'save' | 'invoice' | null;
 export interface OrderEditViewProps {
   meta: OrderEditMeta;
   perms: SalePerms;
+  /** Bán hàng sự kiện đang áp cho chứng từ (theo khách + chi nhánh). */
+  salesEvent?: ActiveSalesEvent | null;
+  /** Tồn phiếu sự kiện (đã cộng lại SL của chính chứng từ này). */
+  eventStock?: EventStock | null;
   canInvoice: boolean;
   busy: EditBusy;
   bankAccounts?: BankAccount[];
@@ -184,6 +196,7 @@ export function OrderEditView(p: OrderEditViewProps) {
   const paidNow = p.perms.viewPayment ? cart.paidAmount : 0;
   const left = t.total - paidBefore - paidNow;
   const disabled = p.busy !== null;
+  const selling = sellingByProduct(cart.lines);
 
   const footer = (
     <View style={styles.footer}>
@@ -238,6 +251,10 @@ export function OrderEditView(p: OrderEditViewProps) {
         />
       ) : null}
 
+      {p.salesEvent ? (
+        <Banner tone="warning" icon="calendar-range" title={`Sự kiện ${p.salesEvent.name}`} message={eventBannerMessage(p.salesEvent)} />
+      ) : null}
+
       <Section index={0} title="Khách hàng">
         <CustomerCard
           perms={p.perms}
@@ -272,6 +289,11 @@ export function OrderEditView(p: OrderEditViewProps) {
                   line={l}
                   locked={locked}
                   total={getLineTotal(l)}
+                  eventStock={
+                    p.eventStock
+                      ? { remaining: p.eventStock.get(l.product.id)?.remaining ?? 0, selling: selling.get(l.product.id) ?? 0 }
+                      : null
+                  }
                   onPress={() => p.onOpenLine(l.rowId)}
                   onChangeQty={(n) => cart.setQuantity(l.rowId, n)}
                   onRemove={() =>
@@ -384,6 +406,7 @@ function OrderEditScreen() {
   useEffect(() => markEditOpen(), []);
 
   const banks = useBankAccounts(perms.viewPayment && cart.payKind === 'transfer' && cart.paidAmount > 0);
+  const salesEvent = useSalesEventContext();
   const changes = meta ? editChanges(cart, meta.original) : null;
   // So với đơn lúc mở như đang hiện: dòng cũ tự trừ 8% không tính là người dùng sửa.
   const dirty = meta ? editChanges(cart, meta.opened).any : false;
@@ -466,7 +489,23 @@ function OrderEditScreen() {
     }
   };
 
-  const refresh = () => refreshAfterDocChange(qc);
+  const refresh = () => refreshAfterDocChange(qc, [['sales', 'event-stock']]);
+
+  /**
+   * Bán hàng sự kiện: đổi hàng hoặc khách thì lấy tồn phiếu mới nhất rồi chặn
+   * hàng ngoài phiếu / vượt tồn (máy chủ vẫn kiểm lại khi lưu).
+   */
+  const eventProblem = async (): Promise<string | null> => {
+    const c = store.getState();
+    const changed = editChanges(c, meta.original);
+    if (!changed.lines && !changed.customer) return null;
+    try {
+      const stock = await salesEvent.fresh();
+      return stock ? eventStockProblem(c.lines, stock) : null;
+    } catch (e) {
+      return errorMessage(e);
+    }
+  };
 
   /**
    * Lưu đơn đặt hàng: chỉ gửi phần đã sửa, rồi ghi tiền khách trả thêm và
@@ -481,6 +520,11 @@ function OrderEditScreen() {
         toast.error(problem);
         return false;
       }
+    }
+    const eventBad = await eventProblem();
+    if (eventBad) {
+      toast.error(eventBad);
+      return false;
     }
     try {
       // Giống web: đơn vừa được xuất hóa đơn (kho xử lý) thì không lưu đè.
@@ -528,6 +572,11 @@ function OrderEditScreen() {
       return null;
     }
 
+    const eventBad = await eventProblem();
+    if (eventBad) {
+      toast.error(eventBad);
+      return null;
+    }
     let result = { id: meta.docId, code: meta.code };
     try {
       const fresh = await fetchInvoiceForEdit(meta.docId);
@@ -627,6 +676,8 @@ function OrderEditScreen() {
     <OrderEditView
       meta={meta}
       perms={perms}
+      salesEvent={salesEvent.event}
+      eventStock={salesEvent.stock}
       canInvoice={meta.kind === 'order' && canDo(user, 'invoices:create')}
       busy={busy}
       bankAccounts={banks.data}

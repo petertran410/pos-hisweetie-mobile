@@ -6,6 +6,7 @@ import { useDebounced } from '@/core/useDebounced';
 import { usePullRefresh } from '@/core/usePullRefresh';
 import {
   Appear,
+  Banner,
   C,
   EmptyState,
   ErrorState,
@@ -28,6 +29,7 @@ import { cartTotals, useCart, type CartStore, type SaleProduct } from './cart';
 import { CartBar, ProductRow } from './components';
 import { closeDraft, draftLabel, draftOptions, DRAFTS_FULL_MESSAGE, isBlankCart, newDraft, switchDraft, useDrafts } from './drafts';
 import { useSalePerms } from './perms';
+import { eventBannerMessage, useSalesEventContext } from './salesEvent';
 import { useSaleScope, useScopedCart } from './scope';
 import { BranchSwitch, useBranchSwitch, type BranchSwitchProps } from '../shell/BranchSwitch';
 
@@ -47,6 +49,10 @@ export interface SalesViewProps {
   priceOf: (p: SaleProduct) => number;
   qtyInCart: (productId: number) => number;
   showStock: boolean;
+  /** Nhãn số tồn ("Tồn phiếu" khi bán hàng sự kiện). */
+  stockLabel?: string;
+  /** Bán hàng sự kiện: tên + mô tả để hiện banner trên danh sách. */
+  salesEvent?: { name: string; message: string } | null;
   priceBookName: string | null;
   onOpenPriceBook?: () => void;
   onScan?: () => void;
@@ -147,6 +153,12 @@ export function SalesView(p: SalesViewProps) {
         ) : null}
       </Header>
 
+      {p.salesEvent ? (
+        <View style={styles.eventBanner}>
+          <Banner tone="warning" icon="calendar-range" title={`Sự kiện ${p.salesEvent.name}`} message={p.salesEvent.message} />
+        </View>
+      ) : null}
+
       {p.loading ? (
         <ListSkeleton />
       ) : p.error ? (
@@ -178,6 +190,7 @@ export function SalesView(p: SalesViewProps) {
               price={p.priceOf(item)}
               inCart={p.qtyInCart(item.id)}
               showStock={p.showStock}
+              stockLabel={p.stockLabel}
               onAdd={() => p.onAdd(item)}
               onChangeQty={(n) => p.onSetQty(item, n)}
               onEdit={p.onEditLine ? () => p.onEditLine?.(item) : undefined}
@@ -257,7 +270,8 @@ export default function SalesScreen() {
 
   const book = usePriceBook(priceBookId, perms.priceBooks);
   const strict = !!book.data && !book.data.allowNonListedProducts;
-  const products = useSaleProducts(term, { priceBookId, onlyInPriceBook: strict });
+  const salesEvent = useSalesEventContext();
+  const products = useSaleProducts(term, { priceBookId, onlyInPriceBook: strict, salesEventId: salesEvent.event?.id });
   const pull = usePullRefresh(products.refetch);
 
   if (!perms.products) {
@@ -275,7 +289,12 @@ export default function SalesScreen() {
     );
   }
 
-  const items = products.data?.pages.flatMap((pg) => pg.items) ?? [];
+  const listed = products.data?.pages.flatMap((pg) => pg.items) ?? [];
+  // Bán hàng sự kiện: số tồn hiện là tồn phiếu (chưa tải xong thì để trống).
+  const eventStock = salesEvent.stock;
+  const items = salesEvent.event
+    ? listed.map((it) => ({ ...it, onHand: eventStock ? (eventStock.get(it.id)?.remaining ?? 0) : null }))
+    : listed;
   const totals = cartTotals({ lines, orderDiscount, shippingFee });
   const qtyByProduct = new Map<number, number>();
   for (const l of lines) qtyByProduct.set(l.product.id, (qtyByProduct.get(l.product.id) ?? 0) + l.quantity);
@@ -296,7 +315,9 @@ export default function SalesScreen() {
       onRefresh={pull.onRefresh}
       priceOf={(p) => priceFor(p, book.data)}
       qtyInCart={(id) => qtyByProduct.get(id) ?? 0}
-      showStock={perms.viewStock}
+      showStock={perms.viewStock || !!salesEvent.event}
+      stockLabel={salesEvent.event ? 'Tồn phiếu' : undefined}
+      salesEvent={salesEvent.event ? { name: salesEvent.event.name, message: eventBannerMessage(salesEvent.event) } : null}
       priceBookName={priceBookName}
       onOpenPriceBook={perms.priceBooks ? () => router.push(paths.priceBook as never) : undefined}
       // Tab Bán hàng: có chọn chi nhánh, bỏ quét mã. "Thêm hàng vào đơn" (xử lý đơn) giữ quét mã.
@@ -304,6 +325,10 @@ export default function SalesScreen() {
       onScan={editing ? () => router.push(paths.scan as never) : undefined}
       onAdd={(p) => {
         if (book.isLoading && priceBookId) return toast.info('Đang tải bảng giá, thử lại sau giây lát');
+        if (salesEvent.event && eventStock) {
+          const left = (eventStock.get(p.id)?.remaining ?? 0) - (qtyByProduct.get(p.id) ?? 0);
+          if (left <= 0) return toast.error(`“${p.name}” đã hết tồn phiếu sự kiện`);
+        }
         addToCart(p, book.data, 1, store);
       }}
       onSetQty={(p, n) => setProductQty(p.id, n, store)}
@@ -368,4 +393,5 @@ const styles = StyleSheet.create({
     backgroundColor: C.card,
   },
   cartBar: { position: 'absolute', left: 16, right: 16, bottom: 12 },
+  eventBanner: { paddingHorizontal: 16, paddingBottom: 8 },
 });
