@@ -207,18 +207,6 @@ export function useShippingFeeHistory(customerId: number | null | undefined, ena
 
 // ---------- Tồn kho của 1 dòng hàng (màn Sửa hàng, giống dòng tồn trên web POS) ----------
 
-/** Quyền xem từng số tồn (mỗi API cần quyền riêng; thiếu quyền thì không gọi, ẩn ô đó). */
-export interface StockAccess {
-  /** `inventory:view`: tồn + tồn KM mới nhất. Thiếu thì dùng tồn lúc tải danh sách hàng. */
-  inventory: boolean;
-  /** `orders:view`: khách đã đặt (đơn đặt hàng chưa xong). */
-  customerOrdered: boolean;
-  /** `order_suppliers:view`: đã đặt nhà cung cấp. */
-  supplierOrdered: boolean;
-  /** `products:view` hoặc `transfers:view`: hàng đang chuyển tới chi nhánh. */
-  inTransit: boolean;
-}
-
 /** 1 ô số tồn. `value`: `undefined` = đang tải, `null` = không lấy được. */
 export interface StockCell {
   key: 'onHand' | 'customerOrdered' | 'supplierOrdered' | 'inTransit' | 'promo';
@@ -247,22 +235,26 @@ function useStockSummary(path: string, productId: number, branchId: number | nul
 
 /**
  * Tồn, khách đặt, đặt NCC, đang đi đường, tồn KM của 1 hàng hóa tại chi nhánh
- * đang chọn. `fallbackOnHand`: tồn lúc tải danh sách hàng (khi không có quyền
- * xem tồn mới nhất).
+ * đang chọn. Tồn / tồn KM / KH đặt / đặt NCC chỉ để xem khi bán nên mọi tài
+ * khoản đã đăng nhập đều gọi được (giống web POS); quyền module chỉ chặn vào
+ * trang Kho / Đặt hàng / Đặt hàng nhập.
+ * `fallbackOnHand`: tồn lúc tải danh sách hàng, hiện tạm khi tồn mới nhất chưa về.
+ * `canViewInTransit`: `products:view` hoặc `transfers:view` (backend vẫn đòi quyền này).
  */
 export function useLineStock(
   productId: number,
   fallbackOnHand: number | null | undefined,
-  access: StockAccess,
+  canViewInTransit: boolean,
   enabled: boolean,
 ): StockCell[] {
   const branchId = useSession((s) => s.branchId);
   const inventory = useQuery({
     queryKey: ['sales', 'stock', 'inventory', productId, branchId],
-    enabled: enabled && access.inventory && productId > 0 && !!branchId,
+    enabled: enabled && productId > 0 && !!branchId,
     queryFn: async () => {
+      // Bản cho màn Bán hàng: chỉ số lượng, không giá vốn, không cần quyền Kho.
       const rows = await http.get<{ productId: number; onHand?: number | string; promoQuantity?: number | string }[]>(
-        '/inventories/by-branch',
+        '/inventories/pos-by-branch',
         { branchId: branchId ?? undefined, productIds: String(productId) },
       );
       const row = (rows ?? []).find((r) => r.productId === productId);
@@ -271,17 +263,19 @@ export function useLineStock(
     staleTime: 30_000,
     retry: false,
   });
-  const customerOrdered = useStockSummary('/orders/pending-summary', productId, branchId, enabled && access.customerOrdered);
-  const supplierOrdered = useStockSummary('/order-suppliers/confirmed-summary', productId, branchId, enabled && access.supplierOrdered);
-  const inTransit = useStockSummary('/transfers/in-transit-summary', productId, branchId, enabled && access.inTransit);
+  const customerOrdered = useStockSummary('/orders/pending-summary', productId, branchId, enabled);
+  const supplierOrdered = useStockSummary('/order-suppliers/confirmed-summary', productId, branchId, enabled);
+  const inTransit = useStockSummary('/transfers/in-transit-summary', productId, branchId, enabled && canViewInTransit);
 
-  const live = access.inventory && !!branchId;
+  const live = !!branchId;
   // Chưa tải xong (hoặc lỗi) tồn mới nhất thì hiện tồn đã có lúc tải danh sách hàng.
   const onHand = live && inventory.data ? inventory.data.onHand : inventory.isLoading && live ? (fallbackOnHand ?? undefined) : (fallbackOnHand ?? null);
-  const cells: StockCell[] = [{ key: 'onHand', label: 'Tồn', value: onHand }];
-  if (access.customerOrdered) cells.push({ key: 'customerOrdered', label: 'KH đặt', value: stockValue(customerOrdered) });
-  if (access.supplierOrdered) cells.push({ key: 'supplierOrdered', label: 'Đặt NCC', value: stockValue(supplierOrdered) });
-  if (access.inTransit) cells.push({ key: 'inTransit', label: 'Đang đi đường', value: stockValue(inTransit) });
+  const cells: StockCell[] = [
+    { key: 'onHand', label: 'Tồn', value: onHand },
+    { key: 'customerOrdered', label: 'KH đặt', value: stockValue(customerOrdered) },
+    { key: 'supplierOrdered', label: 'Đặt NCC', value: stockValue(supplierOrdered) },
+  ];
+  if (canViewInTransit) cells.push({ key: 'inTransit', label: 'Đang đi đường', value: stockValue(inTransit) });
   if (live) cells.push({ key: 'promo', label: 'Tồn KM', value: inventory.isError ? null : inventory.data?.promo });
   return cells;
 }
