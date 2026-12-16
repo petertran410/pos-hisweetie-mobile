@@ -230,16 +230,12 @@ export default function LineEditorScreen() {
   // Giống web: chỉ người được sửa giá mới xem lịch sử giá (API cần quyền xem đơn hàng).
   const showHistory = perms.editPrice && canDo(user, 'orders:view') && !!customerId;
   const history = useProductPriceHistory(customerId, line?.product.id ?? 0, showHistory);
-  // Dòng tồn như web POS: cần quyền xem tồn khi bán; từng số còn theo quyền của API đó.
+  // Dòng tồn như web POS: chỉ cần quyền xem tồn khi bán (`pos_inventory:view`),
+  // không cần quyền Kho / Đặt hàng / Đặt hàng nhập. Riêng "Đang đi đường" API vẫn đòi quyền.
   const stock = useLineStock(
     line?.product.id ?? 0,
     line?.product.onHand,
-    {
-      inventory: canDo(user, 'inventory:view'),
-      customerOrdered: canDo(user, 'orders:view'),
-      supplierOrdered: canDo(user, 'order_suppliers:view'),
-      inTransit: canDo(user, 'products:view') || canDo(user, 'transfers:view'),
-    },
+    canDo(user, 'products:view') || canDo(user, 'transfers:view'),
     perms.viewStock,
   );
 
