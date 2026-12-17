@@ -1,8 +1,9 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { File, Paths } from 'expo-file-system';
 import * as Print from 'expo-print';
-import { Platform } from 'react-native';
+import { PermissionsAndroid, Platform } from 'react-native';
 import { http } from '@/core/http';
+import { btErrorMessage, BtPrinter, type PairedDevice } from '../../../modules/bt-printer';
 
 export type PrintKind = 'invoice' | 'order';
 
@@ -19,35 +20,67 @@ export interface RenderedPrint {
   landscape: boolean;
 }
 
-/** Nội dung in (HTML) theo mẫu in mặc định của loại phiếu, kèm khổ giấy của mẫu. */
-export async function renderPrint(kind: PrintKind, entityId: number): Promise<RenderedPrint> {
+/** Khổ giấy cuộn của máy in nhiệt (mẫu in trên web cũng có 2 khổ này). */
+export type ThermalPaper = 'K80' | 'K58';
+
+/**
+ * Nội dung in (HTML) theo mẫu in mặc định của loại phiếu, kèm khổ giấy của mẫu.
+ * `thermal`: in ra máy in nhiệt khổ đó — ưu tiên mẫu cùng khổ, không có thì dàn
+ * mẫu mặc định theo bề ngang cuộn giấy.
+ */
+export async function renderPrint(kind: PrintKind, entityId: number, thermal?: ThermalPaper): Promise<RenderedPrint> {
   const templates = await http.get<Template[]>('/print-templates', { templateFor: kind, isActive: true });
   if (!templates?.length) throw new Error('Chưa có mẫu in cho loại phiếu này');
-  const template = templates.find((t) => t.isDefault) ?? templates[0];
+  const sizeOf = (t: Template) => (t.paperSize || 'A5').toUpperCase();
+  const template =
+    (thermal ? templates.find((t) => sizeOf(t) === thermal) : undefined) ??
+    templates.find((t) => t.isDefault) ??
+    templates[0];
   const preview = await http.post<{ content?: string }>('/print-templates/preview', {
     templateId: template.id,
     entityId,
   });
   if (!preview?.content) throw new Error('Không tạo được nội dung in');
+  // Không in ra máy in nhiệt thì mẫu khổ cuộn vẫn in khổ A5 như trước.
+  const size = sizeOf(template);
   return {
     content: preview.content,
-    paperSize: (template.paperSize || 'A5').toUpperCase(),
-    landscape: template.orientation === 'landscape',
+    paperSize: thermal ?? (PAPERS[size]?.thermal ? 'A5' : size),
+    landscape: !thermal && template.orientation === 'landscape',
   };
 }
 
-const PAPER_MM: Record<string, [number, number]> = {
-  A4: [210, 297],
-  A5: [148, 210],
-  A6: [105, 148],
+interface Paper {
+  /** mm */
+  w: number;
+  h: number;
+  margin: number;
+  thermal?: boolean;
+}
+
+const PAPERS: Record<string, Paper> = {
+  A4: { w: 210, h: 297, margin: 8 },
+  A5: { w: 148, h: 210, margin: 8 },
+  A6: { w: 105, h: 148, margin: 8 },
+  // Cuộn giấy nhiệt: bề ngang = vùng đầu in in được (80 mm → 72 mm, 58 mm → 48 mm).
+  // Trang dài; phần trắng thừa cuối phiếu do module in Bluetooth cắt bỏ.
+  K80: { w: 72, h: 600, margin: 1.5, thermal: true },
+  K58: { w: 48, h: 600, margin: 1.5, thermal: true },
 };
 const PT_PER_MM = 72 / 25.4;
-const MARGIN_MM = 8;
+
+/** Khổ giấy lạ → A5. */
+const paperOf = (paperSize: string) => PAPERS[paperSize] ?? PAPERS.A5;
+
+/** Bề ngang × cao (mm) theo hướng giấy; giấy cuộn không xoay. */
+function pageMm(paperSize: string, landscape: boolean): [number, number] {
+  const p = paperOf(paperSize);
+  return landscape && !p.thermal ? [p.h, p.w] : [p.w, p.h];
+}
 
 /** Kích thước trang (point, 72/inch) theo khổ giấy của mẫu; khổ lạ → A5. */
 export function pageSizePt(paperSize: string, landscape: boolean): { width: number; height: number } {
-  const [w, h] = PAPER_MM[paperSize] ?? PAPER_MM.A5;
-  const [pw, ph] = landscape ? [h, w] : [w, h];
+  const [pw, ph] = pageMm(paperSize, landscape);
   return { width: Math.round(pw * PT_PER_MM), height: Math.round(ph * PT_PER_MM) };
 }
 
@@ -96,8 +129,7 @@ const SERIAL_COLUMN_SCRIPT = `(function () {
 
 /** Bề ngang trang theo px CSS (96/inch) — để bản xem trên màn hình giống tờ giấy. */
 export function pageCssWidth(paperSize: string, landscape: boolean): number {
-  const [w, h] = PAPER_MM[paperSize] ?? PAPER_MM.A5;
-  return Math.round(((landscape ? h : w) * 96) / 25.4);
+  return Math.round((pageMm(paperSize, landscape)[0] * 96) / 25.4);
 }
 
 /**
@@ -133,13 +165,16 @@ const SCREEN_SCRIPT = `(function () {
  * trên màn hình / chụp ảnh — rộng đúng bằng tờ giấy, có lề như khi in.
  */
 export function printDocument(r: RenderedPrint, opts: { screen?: boolean } = {}): string {
-  const size = `${PAPER_MM[r.paperSize] ? r.paperSize : 'A5'} ${r.landscape ? 'landscape' : 'portrait'}`;
+  const paper = paperOf(r.paperSize);
+  const size = paper.thermal
+    ? `${paper.w}mm ${paper.h}mm`
+    : `${PAPERS[r.paperSize] ? r.paperSize : 'A5'} ${r.landscape ? 'landscape' : 'portrait'}`;
   const viewport = opts.screen ? `width=${pageCssWidth(r.paperSize, r.landscape)}` : 'width=device-width, initial-scale=1';
-  const screenCss = opts.screen ? `body { padding: ${MARGIN_MM}mm; background: #fff; }` : '';
+  const screenCss = opts.screen ? `body { padding: ${paper.margin}mm; background: #fff; }` : '';
   const scripts = opts.screen ? SERIAL_COLUMN_SCRIPT + SCREEN_SCRIPT : SERIAL_COLUMN_SCRIPT;
   return `<!DOCTYPE html><html><head><meta charset="utf-8" /><meta name="viewport" content="${viewport}" />
 <style>
-@page { size: ${size}; margin: ${MARGIN_MM}mm; }
+@page { size: ${size}; margin: ${paper.margin}mm; }
 html, body { margin: 0; padding: 0; width: 100%; max-width: 100%; }
 body { font-family: Arial, sans-serif; font-size: 13px; color: #000; overflow-wrap: anywhere; }
 .print-content { width: 100%; max-width: 100%; }
@@ -167,7 +202,7 @@ export async function renameTemp(uri: string, code: string, ext: 'pdf' | 'png'):
 
 /** Dựng file PDF đúng khổ giấy, đặt tên theo mã phiếu (vd HD000123.pdf) để gửi đi cho dễ nhận. */
 export async function makePrintPdf(r: RenderedPrint, code: string): Promise<string> {
-  const margin = Math.round(MARGIN_MM * PT_PER_MM);
+  const margin = Math.round(paperOf(r.paperSize).margin * PT_PER_MM);
   const { uri } = await Print.printToFileAsync({
     html: printDocument(r),
     ...pageSizePt(r.paperSize, r.landscape),
@@ -216,4 +251,87 @@ export async function printToPrinter(pdfUri: string, printer: SavedPrinter | nul
   await Print.printAsync(
     Platform.OS === 'ios' && printer ? { uri: pdfUri, printerUrl: printer.url } : { uri: pdfUri },
   );
+}
+
+// ---------- Android: máy in nhiệt Bluetooth ----------
+
+export type { PairedDevice };
+
+export interface BtTarget {
+  type: 'bt';
+  name: string;
+  address: string;
+  paper: ThermalPaper;
+}
+
+/** Cách in đã chọn trên Android: máy in nhiệt Bluetooth, hoặc hộp thoại in của hệ thống (máy in Wi-Fi, lưu PDF). */
+export type AndroidPrinter = BtTarget | { type: 'system' };
+
+/** Số điểm 1 hàng của đầu in 203 dpi: 72 mm và 48 mm vùng in. */
+export const THERMAL_DOTS: Record<ThermalPaper, number> = { K80: 576, K58: 384 };
+
+const ANDROID_PRINTER_KEY = 'hs_android_printer';
+
+/** Bản build có module in Bluetooth (bản cũ / Expo Go thì vẫn dùng hộp thoại in của Android). */
+export const btPrintSupported = () => Platform.OS === 'android' && !!BtPrinter;
+
+function parseAndroidPrinter(raw: string | null): AndroidPrinter | null {
+  if (!raw) return null;
+  const p = JSON.parse(raw) as Partial<BtTarget> | { type?: string };
+  if (p.type === 'system') return { type: 'system' };
+  if (p.type !== 'bt') return null;
+  const bt = p as Partial<BtTarget>;
+  if (!bt.address || !bt.name || (bt.paper !== 'K80' && bt.paper !== 'K58')) return null;
+  return { type: 'bt', name: bt.name, address: bt.address, paper: bt.paper };
+}
+
+export async function loadAndroidPrinter(): Promise<AndroidPrinter | null> {
+  if (!btPrintSupported()) return null;
+  try {
+    return parseAndroidPrinter(await AsyncStorage.getItem(ANDROID_PRINTER_KEY));
+  } catch {
+    return null;
+  }
+}
+
+export async function saveAndroidPrinter(p: AndroidPrinter): Promise<void> {
+  await AsyncStorage.setItem(ANDROID_PRINTER_KEY, JSON.stringify(p)).catch(() => {});
+}
+
+/** Quyền "Thiết bị lân cận" (Android 12+) để đọc máy đã ghép đôi và nối máy in. */
+export async function ensureBtPermission(): Promise<'granted' | 'denied' | 'blocked'> {
+  if (Platform.OS !== 'android' || Number(Platform.Version) < 31) return 'granted';
+  const r = await PermissionsAndroid.request(PermissionsAndroid.PERMISSIONS.BLUETOOTH_CONNECT);
+  if (r === PermissionsAndroid.RESULTS.GRANTED) return 'granted';
+  return r === PermissionsAndroid.RESULTS.NEVER_ASK_AGAIN ? 'blocked' : 'denied';
+}
+
+/** Lỗi của module → câu tiếng Việt; lỗi khác giữ nguyên. */
+function btError(e: unknown): unknown {
+  const message = btErrorMessage(e);
+  return message ? new Error(message) : e;
+}
+
+/** Máy đã ghép đôi; máy tự báo là máy in xếp trước. Cần quyền trước (`ensureBtPermission`). */
+export async function listPairedDevices(): Promise<PairedDevice[]> {
+  if (!BtPrinter) return [];
+  try {
+    const list = await BtPrinter.pairedDevices();
+    return [...list].sort((a, b) => Number(b.printer) - Number(a.printer) || a.name.localeCompare(b.name));
+  } catch (e) {
+    throw btError(e);
+  }
+}
+
+/** In file PDF (đã dựng đúng khổ cuộn giấy) ra máy in nhiệt Bluetooth. */
+export async function printBt(target: BtTarget, pdfUri: string): Promise<void> {
+  if (!BtPrinter) throw new Error('Bản app này chưa in Bluetooth được, hãy cập nhật app');
+  if ((await ensureBtPermission()) !== 'granted') {
+    throw new Error('Chưa cho phép app kết nối thiết bị lân cận (Bluetooth)');
+  }
+  try {
+    await BtPrinter.printPdf(target.address, pdfUri, THERMAL_DOTS[target.paper]);
+  } catch (e) {
+    throw btError(e);
+  }
 }

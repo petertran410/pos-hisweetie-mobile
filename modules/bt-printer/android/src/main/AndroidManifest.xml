@@ -1,0 +1,8 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+  <!-- Máy không có Bluetooth vẫn cài được app (chỉ không in Bluetooth). -->
+  <uses-feature android:name="android.hardware.bluetooth" android:required="false" />
+  <!-- Android 11 trở xuống: nối máy in đã ghép đôi. Không dò thiết bị nên không cần quyền vị trí. -->
+  <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />
+  <!-- Android 12+: đọc danh sách máy đã ghép đôi và nối tới máy in. -->
+  <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
+</manifest>
