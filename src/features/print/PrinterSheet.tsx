@@ -6,8 +6,8 @@ import { Banner, Button, C, Divider, PressableScale, radius, Select, SheetHeader
 import { ensureBtPermission, listPairedDevices, type AndroidPrinter, type PairedDevice, type ThermalPaper } from './print';
 
 const PAPER_OPTIONS: SelectOption<ThermalPaper>[] = [
-  { value: 'K80', label: 'Khổ 80 mm' },
-  { value: 'K58', label: 'Khổ 58 mm' },
+  { value: 'K58', label: 'Khổ 58 mm', sub: 'Thường là máy in nhỏ, cầm tay' },
+  { value: 'K80', label: 'Khổ 80 mm', sub: 'Thường là máy in để bàn' },
 ];
 
 type Phase =
@@ -50,7 +50,8 @@ function PrinterSheetBody({
   const insets = useSafeAreaInsets();
   const [phase, setPhase] = useState<Phase>({ s: 'loading' });
   const [address, setAddress] = useState<string | null>(current?.type === 'bt' ? current.address : null);
-  const [paper, setPaper] = useState<ThermalPaper>(current?.type === 'bt' ? current.paper : 'K80');
+  // Máy in mới phải tự chọn khổ: chọn nhầm khổ thì phiếu bị cắt hoặc lệch.
+  const [paper, setPaper] = useState<ThermalPaper | null>(current?.type === 'bt' ? current.paper : null);
   // Chỉ tải lại khi quay về từ Cài đặt (hộp xin quyền cũng làm app tạm nền, không được tải lại vì thế).
   const away = useRef(false);
 
@@ -101,8 +102,8 @@ function PrinterSheetBody({
       <SheetHeader title="Chọn máy in" onCancel={onClose} />
       <ScrollView contentContainerStyle={[styles.body, { paddingBottom: insets.bottom + 24 }]}>
         <Txt variant="body" color={C.muted}>
-          App in thẳng ra máy in nhiệt qua Bluetooth, không cần app của hãng máy in. Lần sau bấm In ngay là in luôn; giữ lâu nút
-          In ngay để đổi máy in.
+          App in thẳng ra máy in nhiệt qua Bluetooth, không cần app của hãng máy in. Lần sau bấm In ngay là in luôn; muốn đổi máy
+          in hay khổ giấy thì bấm vào tên máy in phía trên nút In ngay.
         </Txt>
 
         {phase.s === 'loading' ? (
@@ -132,13 +133,23 @@ function PrinterSheetBody({
             <View style={styles.card}>
               <Select label="Máy in" options={deviceOptions} value={address} onChange={setAddress} placeholder="Chọn máy in" />
               <Divider />
-              <Select label="Khổ giấy" options={PAPER_OPTIONS} value={paper} onChange={(v) => v && setPaper(v)} />
+              <Select
+                label="Khổ giấy"
+                options={PAPER_OPTIONS}
+                value={paper}
+                onChange={(v) => v && setPaper(v)}
+                placeholder="Chọn khổ giấy"
+              />
             </View>
+            <Txt variant="caption" color={C.muted}>
+              Khổ giấy là bề ngang cuộn giấy trong máy in: thường 58 mm với máy in nhỏ cầm tay, 80 mm với máy in để bàn. Chọn sai
+              khổ thì phiếu bị cắt mất một bên hoặc lệch.
+            </Txt>
             <Button
-              title={forPrint ? 'Lưu và in' : 'Lưu máy in'}
+              title={!picked ? 'Chọn máy in' : !paper ? 'Chọn khổ giấy' : forPrint ? 'Lưu và in' : 'Lưu máy in'}
               icon="printer"
-              disabled={!picked}
-              onPress={() => picked && onPick({ type: 'bt', name: picked.name, address: picked.address, paper })}
+              disabled={!picked || !paper}
+              onPress={() => picked && paper && onPick({ type: 'bt', name: picked.name, address: picked.address, paper })}
             />
             <PressableScale onPress={openBluetoothSettings} accessibilityRole="link" scaleTo={0.97} style={styles.link}>
               <Txt variant="label" weight="semibold" color={C.brand} align="center">

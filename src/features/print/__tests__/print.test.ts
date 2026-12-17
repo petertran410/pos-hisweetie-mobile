@@ -33,8 +33,12 @@ import {
   pageSizePt,
   printBt,
   printDocument,
+  paperLabel,
+  pickTemplate,
   printToPrinter,
   renderPrint,
+  loadTemplateChoice,
+  saveTemplateChoice,
 } from '../print';
 // eslint-disable-next-line import/first
 import * as Print from 'expo-print';
@@ -160,19 +164,65 @@ describe('renderPrint: chọn mẫu theo khổ máy in', () => {
 
   it('in ra máy in nhiệt: ưu tiên mẫu cùng khổ, không xoay', async () => {
     get.mockResolvedValue(templates);
-    expect(await renderPrint('invoice', 9, 'K80')).toEqual({ content: '<p>x</p>', paperSize: 'K80', landscape: false });
+    expect(await renderPrint('invoice', 9, { thermal: 'K80' })).toEqual({
+      templateId: 2,
+      content: '<p>x</p>',
+      paperSize: 'K80',
+      landscape: false,
+    });
     expect(post).toHaveBeenCalledWith('/print-templates/preview', { templateId: 2, entityId: 9 });
   });
 
   it('không có mẫu cùng khổ: dàn mẫu mặc định theo bề ngang cuộn giấy', async () => {
     get.mockResolvedValue(templates);
-    expect(await renderPrint('invoice', 9, 'K58')).toMatchObject({ paperSize: 'K58', landscape: false });
+    expect(await renderPrint('invoice', 9, { thermal: 'K58' })).toMatchObject({ templateId: 1, paperSize: 'K58', landscape: false });
     expect(post).toHaveBeenCalledWith('/print-templates/preview', { templateId: 1, entityId: 9 });
   });
 
   it('không in máy in nhiệt: mẫu khổ cuộn vẫn in A5 như trước', async () => {
     get.mockResolvedValue([{ id: 3, isDefault: true, paperSize: 'K80' }]);
     expect(await renderPrint('order', 9)).toMatchObject({ paperSize: 'A5' });
+  });
+
+  it('mẫu người dùng chọn được dùng kể cả khi in máy in nhiệt', async () => {
+    get.mockResolvedValue(templates);
+    expect(await renderPrint('invoice', 9, { templateId: 1, thermal: 'K80' })).toMatchObject({ templateId: 1, paperSize: 'K80' });
+  });
+});
+
+describe('chọn mẫu in', () => {
+  const templates = [
+    { id: 1, name: 'Hóa đơn A5', isDefault: true, paperSize: 'A5' },
+    { id: 2, name: 'Hóa đơn K80', paperSize: 'K80' },
+    { id: 3, name: 'Hóa đơn A4' },
+  ];
+
+  it('mẫu đã chọn → mẫu cùng khổ cuộn giấy → mẫu mặc định', () => {
+    expect(pickTemplate(templates, { templateId: 3 }).id).toBe(3);
+    expect(pickTemplate(templates, { thermal: 'K80' }).id).toBe(2);
+    expect(pickTemplate(templates, {}).id).toBe(1);
+  });
+
+  it('mẫu đã chọn bị tắt / xóa thì quay về cách tự chọn', () => {
+    expect(pickTemplate(templates, { templateId: 99, thermal: 'K80' }).id).toBe(2);
+    expect(pickTemplate([{ id: 5 }, { id: 6 }], { templateId: 99 }).id).toBe(5);
+  });
+
+  it('nhãn khổ giấy', () => {
+    expect(paperLabel('K80')).toBe('Khổ 80 mm');
+    expect(paperLabel('K58')).toBe('Khổ 58 mm');
+    expect(paperLabel('A5')).toBe('Khổ A5');
+  });
+
+  it('nhớ mẫu đã chọn theo loại phiếu', async () => {
+    await saveTemplateChoice('invoice', 2);
+    expect(AsyncStorage.setItem).toHaveBeenCalledWith('hs_print_template_invoice', '2');
+    jest.mocked(AsyncStorage.getItem).mockResolvedValueOnce('2');
+    expect(await loadTemplateChoice('invoice')).toBe(2);
+    jest.mocked(AsyncStorage.getItem).mockResolvedValueOnce(null);
+    expect(await loadTemplateChoice('order')).toBeNull();
+    jest.mocked(AsyncStorage.getItem).mockResolvedValueOnce('abc');
+    expect(await loadTemplateChoice('order')).toBeNull();
   });
 });
 

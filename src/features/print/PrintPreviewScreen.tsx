@@ -1,27 +1,47 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import * as Sharing from 'expo-sharing';
 import { useLocalSearchParams } from 'expo-router';
-import { createElement, useEffect, useMemo, useRef, useState, type ComponentRef } from 'react';
+import { createElement, useEffect, useMemo, useRef, useState, type ComponentRef, type ReactNode } from 'react';
 import { ActionSheetIOS, ActivityIndicator, Alert, Platform, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { captureRef } from 'react-native-view-shot';
 import { WebView } from 'react-native-webview';
 import { errorMessage } from '@/core/http';
 import { useSession } from '@/core/session';
-import { Button, C, EmptyState, ErrorState, SheetHeader, toast, Txt } from '@/ui';
+import {
+  Button,
+  C,
+  EmptyState,
+  ErrorState,
+  Icon,
+  PressableScale,
+  radius,
+  Select,
+  SheetHeader,
+  toast,
+  Txt,
+  type IconName,
+  type SelectOption,
+} from '@/ui';
 import {
   btPrintSupported,
   choosePrinter,
+  listTemplates,
   loadAndroidPrinter,
   loadPrinter,
+  loadTemplateChoice,
   makePrintPdf,
   pageCssWidth,
+  paperLabel,
+  pickTemplate,
   printBt,
   printDocument,
   printToPrinter,
   renameTemp,
-  renderPrint,
+  renderTemplate,
   saveAndroidPrinter,
+  saveTemplateChoice,
+  templatePaper,
   type AndroidPrinter,
   type BtTarget,
   type PrintKind,
@@ -70,6 +90,7 @@ export function PrintPreviewView({
   onPrint,
   onChangePrinter,
   canChangePrinter = Platform.OS === 'ios',
+  settings,
   onSendPdf,
   onSendImage,
 }: {
@@ -88,6 +109,8 @@ export function PrintPreviewView({
   onChangePrinter: () => void;
   /** Có cho giữ lâu để đổi máy in (iOS: AirPrint; Android: máy in Bluetooth). */
   canChangePrinter?: boolean;
+  /** Dòng chọn máy in / mẫu in phía trên 2 nút. */
+  settings?: ReactNode;
   onSendPdf: () => void;
   onSendImage: (imageUri: string) => void;
 }) {
@@ -202,6 +225,7 @@ export function PrintPreviewView({
       </View>
 
       <View style={[styles.panel, { paddingBottom: insets.bottom + 12 }]}>
+        {settings}
         <View style={styles.actions}>
           <Button
             title="Gửi"
@@ -228,6 +252,24 @@ export function PrintPreviewView({
   );
 }
 
+/** Nút gọn trên 2 nút in: hiện lựa chọn đang dùng (máy in, mẫu in), bấm để đổi. */
+function SettingChip({ icon, label, text, onPress }: { icon: IconName; label: string; text: string; onPress: () => void }) {
+  return (
+    <PressableScale
+      onPress={onPress}
+      accessibilityRole="button"
+      accessibilityLabel={`${label}: ${text}. Bấm để đổi`}
+      scaleTo={0.97}
+      style={styles.chip}>
+      <Icon name={icon} size={16} color={C.brand} />
+      <Txt variant="label" weight="semibold" color={C.brand} numberOfLines={1} style={{ flexShrink: 1 }}>
+        {text}
+      </Txt>
+      <Icon name="chevron-down" size={14} color={C.brand} />
+    </PressableScale>
+  );
+}
+
 /** Xem trước phiếu rồi in thẳng tới máy in đã chọn, hoặc gửi ảnh / PDF (Zalo, AirDrop...). */
 export default function PrintPreviewScreen() {
   const params = useLocalSearchParams<{ kind: string; id: string; code?: string }>();
@@ -251,31 +293,50 @@ export default function PrintPreviewScreen() {
   const [sheet, setSheet] = useState<'print' | 'change' | null>(null);
   const [printing, setPrinting] = useState(false);
   const [sending, setSending] = useState(false);
+  /** Mẫu người dùng chọn (nhớ theo loại phiếu); null = tự chọn. */
+  const [templateId, setTemplateId] = useState<number | null>(null);
+  const [choiceLoaded, setChoiceLoaded] = useState(false);
   const pdfRef = useRef<{ key: RenderedPrint; uri: Promise<string> } | null>(null);
   const queryClient = useQueryClient();
 
   useEffect(() => {
     void loadPrinter().then(setPrinter);
+    void loadTemplateChoice(kind).then((t) => {
+      setTemplateId(t);
+      setChoiceLoaded(true);
+    });
     if (btSupported) {
       void loadAndroidPrinter().then((p) => {
         setAndroidPrinter(p);
         setPrinterLoaded(true);
       });
     }
-  }, [btSupported]);
+  }, [btSupported, kind]);
+
+  /** Các mẫu đang bật của loại phiếu (web: Cài đặt › In ấn). */
+  const templatesQuery = {
+    queryKey: ['print-templates', kind] as const,
+    queryFn: () => listTemplates(kind),
+    staleTime: 60_000,
+  };
+  const templates = useQuery({ ...templatesQuery, enabled: allowed, retry: false });
 
   /** Đã chọn máy in nhiệt thì bản xem trước dựng đúng khổ cuộn giấy, giống tờ in ra. */
   const thermal = androidPrinter?.type === 'bt' ? androidPrinter.paper : undefined;
   const previewQuery = (paper: ThermalPaper | undefined) => ({
-    queryKey: ['print-preview', kind, id, paper ?? 'template'] as const,
+    queryKey: ['print-preview', kind, id, templateId ?? 'auto', paper ?? 'template'] as const,
     queryFn: async () => {
-      const rendered = await renderPrint(kind, id, paper);
+      const list = await queryClient.fetchQuery(templatesQuery);
+      const rendered = await renderTemplate(pickTemplate(list, { templateId, thermal: paper }), id, paper);
       return { rendered, html: printDocument(rendered, { screen: true }) };
     },
     gcTime: 0,
     retry: false as const,
   });
-  const doc = useQuery({ ...previewQuery(thermal), enabled: allowed && printerLoaded && Number.isFinite(id) && id > 0 });
+  const doc = useQuery({
+    ...previewQuery(thermal),
+    enabled: allowed && printerLoaded && choiceLoaded && Number.isFinite(id) && id > 0,
+  });
 
   /** PDF chỉ dựng khi cần (in hoặc gửi PDF), dùng lại cho các lần sau. */
   const pdfOf = (rendered: RenderedPrint): Promise<string> => {
@@ -394,6 +455,50 @@ export default function PrintPreviewScreen() {
     );
   }
 
+  const changePrinter = async () => {
+    if (Platform.OS !== 'ios') {
+      setSheet('change');
+      return;
+    }
+    const p = await pick();
+    if (p) toast.success(`Đã chọn máy in ${p.name}`);
+  };
+
+  const templateOptions: SelectOption<number>[] = (templates.data ?? []).map((t) => ({
+    value: t.id,
+    label: t.name || `Mẫu ${t.id}`,
+    sub: [paperLabel(templatePaper(t)), t.isDefault ? 'Mặc định' : null].filter(Boolean).join(' · '),
+  }));
+  const shownTemplateId = doc.data?.rendered.templateId ?? templateId;
+  const showPrinter = Platform.OS === 'ios' || btSupported;
+  const printerText =
+    Platform.OS === 'ios'
+      ? (printer?.name ?? 'Chọn máy in')
+      : androidPrinter?.type === 'bt'
+        ? `${androidPrinter.name} · ${androidPrinter.paper === 'K58' ? '58' : '80'} mm`
+        : androidPrinter?.type === 'system'
+          ? 'Hộp thoại in Android'
+          : 'Chọn máy in';
+  const settings =
+    showPrinter || templateOptions.length > 1 ? (
+      <View style={styles.settings}>
+        {showPrinter ? <SettingChip icon="printer" label="Máy in" text={printerText} onPress={() => void changePrinter()} /> : null}
+        {templateOptions.length > 1 ? (
+          <Select
+            label="Mẫu in"
+            options={templateOptions}
+            value={shownTemplateId}
+            onChange={(v) => {
+              if (v === null) return;
+              setTemplateId(v);
+              void saveTemplateChoice(kind, v);
+            }}
+            trigger={({ text, open }) => <SettingChip icon="file-text" label="Mẫu in" text={text} onPress={open} />}
+          />
+        ) : null}
+      </View>
+    ) : null;
+
   return (
     <>
       <PrintPreviewView
@@ -406,15 +511,9 @@ export default function PrintPreviewScreen() {
         onRetry={() => void doc.refetch()}
         printing={printing}
         sending={sending}
-        onChangePrinter={async () => {
-          if (Platform.OS !== 'ios') {
-            setSheet('change');
-            return;
-          }
-          const p = await pick();
-          if (p) toast.success(`Đã chọn máy in ${p.name}`);
-        }}
-        canChangePrinter={Platform.OS === 'ios' || btSupported}
+        onChangePrinter={() => void changePrinter()}
+        canChangePrinter={showPrinter}
+        settings={settings}
         onPrint={() => void print(printer)}
         onSendPdf={async () => {
           setSending(true);
@@ -472,4 +571,17 @@ const styles = StyleSheet.create({
     borderTopRightRadius: 20,
   },
   actions: { flexDirection: 'row', gap: 10 },
+  settings: { flexDirection: 'row', gap: 8 },
+  chip: {
+    flex: 1,
+    minWidth: 0,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    minHeight: 36,
+    paddingHorizontal: 12,
+    borderRadius: radius.pill,
+    backgroundColor: C.brandSoft,
+  },
 });

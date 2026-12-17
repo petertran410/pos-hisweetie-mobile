@@ -7,47 +7,105 @@ import { btErrorMessage, BtPrinter, type PairedDevice } from '../../../modules/b
 
 export type PrintKind = 'invoice' | 'order';
 
-interface Template {
+/** Mẫu in đang bật của 1 loại phiếu (tạo ở web: Cài đặt › In ấn). */
+export interface PrintTemplate {
   id: number;
+  name?: string | null;
   isDefault?: boolean;
   paperSize?: string | null;
   orientation?: string | null;
 }
 
 export interface RenderedPrint {
+  /** Mẫu đã dùng. */
+  templateId: number;
   content: string;
   paperSize: string;
   landscape: boolean;
 }
 
+/** Phần dựng trang in: nội dung + khổ giấy. */
+export type PrintPage = Pick<RenderedPrint, 'content' | 'paperSize' | 'landscape'>;
+
 /** Khổ giấy cuộn của máy in nhiệt (mẫu in trên web cũng có 2 khổ này). */
 export type ThermalPaper = 'K80' | 'K58';
 
-/**
- * Nội dung in (HTML) theo mẫu in mặc định của loại phiếu, kèm khổ giấy của mẫu.
- * `thermal`: in ra máy in nhiệt khổ đó — ưu tiên mẫu cùng khổ, không có thì dàn
- * mẫu mặc định theo bề ngang cuộn giấy.
- */
-export async function renderPrint(kind: PrintKind, entityId: number, thermal?: ThermalPaper): Promise<RenderedPrint> {
-  const templates = await http.get<Template[]>('/print-templates', { templateFor: kind, isActive: true });
+/** Khổ giấy của mẫu, chữ hoa (mẫu cũ không có thì A5). */
+export const templatePaper = (t: PrintTemplate) => (t.paperSize || 'A5').toUpperCase();
+
+/** "Khổ A5" · "Khổ 80 mm" — để chọn mẫu. */
+export function paperLabel(paperSize: string): string {
+  if (paperSize === 'K80') return 'Khổ 80 mm';
+  if (paperSize === 'K58') return 'Khổ 58 mm';
+  return `Khổ ${paperSize}`;
+}
+
+export async function listTemplates(kind: PrintKind): Promise<PrintTemplate[]> {
+  const templates = await http.get<PrintTemplate[]>('/print-templates', { templateFor: kind, isActive: true });
   if (!templates?.length) throw new Error('Chưa có mẫu in cho loại phiếu này');
-  const sizeOf = (t: Template) => (t.paperSize || 'A5').toUpperCase();
-  const template =
-    (thermal ? templates.find((t) => sizeOf(t) === thermal) : undefined) ??
+  return templates;
+}
+
+/**
+ * Mẫu dùng để in: mẫu người dùng đã chọn (nếu còn bật) → in máy in nhiệt thì mẫu
+ * cùng khổ cuộn giấy → mẫu mặc định → mẫu đầu tiên.
+ */
+export function pickTemplate(
+  templates: PrintTemplate[],
+  opts: { templateId?: number | null; thermal?: ThermalPaper } = {},
+): PrintTemplate {
+  return (
+    (opts.templateId ? templates.find((t) => t.id === opts.templateId) : undefined) ??
+    (opts.thermal ? templates.find((t) => templatePaper(t) === opts.thermal) : undefined) ??
     templates.find((t) => t.isDefault) ??
-    templates[0];
+    templates[0]
+  );
+}
+
+/**
+ * Nội dung in (HTML) của phiếu theo mẫu, kèm khổ giấy. `thermal`: in ra máy in
+ * nhiệt khổ đó — nội dung mẫu dàn theo bề ngang cuộn giấy.
+ */
+export async function renderTemplate(template: PrintTemplate, entityId: number, thermal?: ThermalPaper): Promise<RenderedPrint> {
   const preview = await http.post<{ content?: string }>('/print-templates/preview', {
     templateId: template.id,
     entityId,
   });
   if (!preview?.content) throw new Error('Không tạo được nội dung in');
   // Không in ra máy in nhiệt thì mẫu khổ cuộn vẫn in khổ A5 như trước.
-  const size = sizeOf(template);
+  const size = templatePaper(template);
   return {
+    templateId: template.id,
     content: preview.content,
     paperSize: thermal ?? (PAPERS[size]?.thermal ? 'A5' : size),
     landscape: !thermal && template.orientation === 'landscape',
   };
+}
+
+/** Lấy danh sách mẫu, chọn mẫu (`pickTemplate`) rồi dựng nội dung in. */
+export async function renderPrint(
+  kind: PrintKind,
+  entityId: number,
+  opts: { templateId?: number | null; thermal?: ThermalPaper } = {},
+): Promise<RenderedPrint> {
+  return renderTemplate(pickTemplate(await listTemplates(kind), opts), entityId, opts.thermal);
+}
+
+// ---------- Mẫu đã chọn (nhớ theo loại phiếu) ----------
+
+const templateKey = (kind: PrintKind) => `hs_print_template_${kind}`;
+
+export async function loadTemplateChoice(kind: PrintKind): Promise<number | null> {
+  try {
+    const id = Number(await AsyncStorage.getItem(templateKey(kind)));
+    return Number.isInteger(id) && id > 0 ? id : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function saveTemplateChoice(kind: PrintKind, templateId: number): Promise<void> {
+  await AsyncStorage.setItem(templateKey(kind), String(templateId)).catch(() => {});
 }
 
 interface Paper {
@@ -164,7 +222,7 @@ const SCREEN_SCRIPT = `(function () {
  * Trang HTML đầy đủ (giống web), đúng khổ giấy của mẫu. `screen`: bản xem
  * trên màn hình / chụp ảnh — rộng đúng bằng tờ giấy, có lề như khi in.
  */
-export function printDocument(r: RenderedPrint, opts: { screen?: boolean } = {}): string {
+export function printDocument(r: PrintPage, opts: { screen?: boolean } = {}): string {
   const paper = paperOf(r.paperSize);
   const size = paper.thermal
     ? `${paper.w}mm ${paper.h}mm`
@@ -201,7 +259,7 @@ export async function renameTemp(uri: string, code: string, ext: 'pdf' | 'png'):
 }
 
 /** Dựng file PDF đúng khổ giấy, đặt tên theo mã phiếu (vd HD000123.pdf) để gửi đi cho dễ nhận. */
-export async function makePrintPdf(r: RenderedPrint, code: string): Promise<string> {
+export async function makePrintPdf(r: PrintPage, code: string): Promise<string> {
   const margin = Math.round(paperOf(r.paperSize).margin * PT_PER_MM);
   const { uri } = await Print.printToFileAsync({
     html: printDocument(r),
