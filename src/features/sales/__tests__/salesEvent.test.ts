@@ -41,9 +41,9 @@ describe('eventStockProblem', () => {
     );
   });
 
-  it('SP ngoài phiếu → báo không có trong phiếu chuyển', () => {
+  it('SP ngoài hàng nguồn → báo không có trong hàng nguồn', () => {
     expect(eventStockProblem([line(8, 1)], stock([[1, 10, 3]]))).toBe(
-      'Không có trong phiếu chuyển của sự kiện: SP8 Bánh 8',
+      'Không có trong hàng nguồn của sự kiện (phiếu chuyển / hóa đơn): SP8 Bánh 8',
     );
   });
 
