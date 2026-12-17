@@ -38,8 +38,11 @@ import {
   printToPrinter,
   renderPrint,
   loadTemplateChoice,
+  rollHeightMm,
   saveTemplateChoice,
 } from '../print';
+// eslint-disable-next-line import/first
+import { pageBox, parsePaper, shrinksOnPrinter } from '../paper';
 // eslint-disable-next-line import/first
 import * as Print from 'expo-print';
 // eslint-disable-next-line import/first
@@ -152,7 +155,57 @@ describe('platform-specific printing', () => {
   });
 });
 
-describe('renderPrint: chọn mẫu theo khổ máy in', () => {
+describe('khổ giấy của mẫu (giống web)', () => {
+  it('đọc A4/A5/A6, giấy cuộn K<n>, khổ tự nhập rộng x cao', () => {
+    expect(parsePaper('a6')).toMatchObject({ code: 'A6', roll: false, width: 105, height: 148, margin: 5 });
+    expect(parsePaper('K76')).toMatchObject({ code: 'K76', roll: true, width: 76, height: null });
+    expect(parsePaper('100x150')).toMatchObject({ code: '100x150', roll: false, width: 100, height: 150, margin: 7 });
+    expect(parsePaper('50X30')).toMatchObject({ code: '50x30', margin: 2 });
+  });
+
+  it('trống / khổ lạ / số ngoài giới hạn → A5', () => {
+    for (const raw of [null, '', 'B5', 'K10', 'K500', '5x5', 'abc']) expect(parsePaper(raw).code).toBe('A5');
+  });
+
+  it('nhãn khổ giấy', () => {
+    expect(paperLabel('K80')).toBe('Giấy cuộn 80 mm');
+    expect(paperLabel('K58')).toBe('Giấy cuộn 58 mm');
+    expect(paperLabel('A5')).toBe('A5 · 148 × 210 mm');
+    expect(paperLabel('100x150')).toBe('100 × 150 mm');
+  });
+
+  it('giấy cuộn: rộng bằng vùng in, dài theo phiếu đã đo', () => {
+    expect(pageBox('K80', false)).toEqual({ width: 72, height: 600, marginX: 1.5, marginY: 1.5 });
+    expect(pageBox('K58', true, { rollHeight: 120.2 })).toEqual({ width: 48, height: 121, marginX: 1.5, marginY: 1.5 });
+    expect(rollHeightMm(0)).toBeUndefined();
+    expect(rollHeightMm(378)).toBeCloseTo(103, 0);
+  });
+
+  it('máy in nhiệt rộng hơn mẫu: giữ cỡ mẫu, đặt giữa cuộn giấy', () => {
+    // Mẫu 58 mm trên máy 80 mm: trang 72 mm, nội dung vẫn rộng 45 mm ở giữa
+    const box = pageBox('K58', false, { hostWidth: 72 });
+    expect(box).toEqual({ width: 72, height: 600, marginX: 13.5, marginY: 1.5 });
+    expect(box.width - 2 * box.marginX).toBe(45);
+    const html = printDocument({ content: '<p>x</p>', paperSize: 'K58', landscape: false }, { hostWidth: 72 });
+    expect(html).toContain('@page { size: 72mm 600mm; margin: 1.5mm 13.5mm; }');
+  });
+
+  it('mẫu rộng hơn máy in nhiệt thì báo sẽ in thu nhỏ', () => {
+    expect(shrinksOnPrinter('A5', false, 48)).toBe(true);
+    expect(shrinksOnPrinter('K80', false, 48)).toBe(true);
+    expect(shrinksOnPrinter('K58', false, 48)).toBe(false);
+    expect(shrinksOnPrinter('K58', false, 72)).toBe(false);
+  });
+
+  it('khổ tự nhập: trang đúng mm, có xoay ngang', () => {
+    expect(pageSizePt('100x150', false)).toEqual({ width: 283, height: 425 });
+    expect(pageSizePt('100x150', true)).toEqual({ width: 425, height: 283 });
+    const html = printDocument({ content: '<p>x</p>', paperSize: '100x150', landscape: false });
+    expect(html).toContain('@page { size: 100mm 150mm; margin: 7mm; }');
+  });
+});
+
+describe('renderPrint: khổ in luôn theo mẫu', () => {
   const templates = [
     { id: 1, isDefault: true, paperSize: 'A5', orientation: 'portrait' },
     { id: 2, paperSize: 'k80', orientation: 'landscape' },
@@ -173,20 +226,25 @@ describe('renderPrint: chọn mẫu theo khổ máy in', () => {
     expect(post).toHaveBeenCalledWith('/print-templates/preview', { templateId: 2, entityId: 9 });
   });
 
-  it('không có mẫu cùng khổ: dàn mẫu mặc định theo bề ngang cuộn giấy', async () => {
+  it('không có mẫu cùng khổ: dùng mẫu mặc định, giữ khổ của mẫu', async () => {
     get.mockResolvedValue(templates);
-    expect(await renderPrint('invoice', 9, { thermal: 'K58' })).toMatchObject({ templateId: 1, paperSize: 'K58', landscape: false });
+    expect(await renderPrint('invoice', 9, { thermal: 'K58' })).toMatchObject({ templateId: 1, paperSize: 'A5', landscape: false });
     expect(post).toHaveBeenCalledWith('/print-templates/preview', { templateId: 1, entityId: 9 });
   });
 
-  it('không in máy in nhiệt: mẫu khổ cuộn vẫn in A5 như trước', async () => {
+  it('không in máy in nhiệt: mẫu giấy cuộn vẫn in đúng khổ cuộn', async () => {
     get.mockResolvedValue([{ id: 3, isDefault: true, paperSize: 'K80' }]);
-    expect(await renderPrint('order', 9)).toMatchObject({ paperSize: 'A5' });
+    expect(await renderPrint('order', 9)).toMatchObject({ paperSize: 'K80', landscape: false });
   });
 
-  it('mẫu người dùng chọn được dùng kể cả khi in máy in nhiệt', async () => {
+  it('mẫu người dùng chọn giữ khổ của mẫu kể cả khi in máy in nhiệt', async () => {
     get.mockResolvedValue(templates);
-    expect(await renderPrint('invoice', 9, { templateId: 1, thermal: 'K80' })).toMatchObject({ templateId: 1, paperSize: 'K80' });
+    expect(await renderPrint('invoice', 9, { templateId: 1, thermal: 'K80' })).toMatchObject({ templateId: 1, paperSize: 'A5' });
+  });
+
+  it('mẫu khổ tự nhập', async () => {
+    get.mockResolvedValue([{ id: 4, isDefault: true, paperSize: '100x150', orientation: 'landscape' }]);
+    expect(await renderPrint('order', 9)).toMatchObject({ paperSize: '100x150', landscape: true });
   });
 });
 
@@ -206,12 +264,6 @@ describe('chọn mẫu in', () => {
   it('mẫu đã chọn bị tắt / xóa thì quay về cách tự chọn', () => {
     expect(pickTemplate(templates, { templateId: 99, thermal: 'K80' }).id).toBe(2);
     expect(pickTemplate([{ id: 5 }, { id: 6 }], { templateId: 99 }).id).toBe(5);
-  });
-
-  it('nhãn khổ giấy', () => {
-    expect(paperLabel('K80')).toBe('Khổ 80 mm');
-    expect(paperLabel('K58')).toBe('Khổ 58 mm');
-    expect(paperLabel('A5')).toBe('Khổ A5');
   });
 
   it('nhớ mẫu đã chọn theo loại phiếu', async () => {
