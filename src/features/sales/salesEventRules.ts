@@ -2,7 +2,7 @@ import type { CartLine } from './cart';
 
 /**
  * Bán hàng sự kiện (cấu hình ở web, Cài đặt › Sự kiện bán hàng): bán cho khách
- * sự kiện ở chi nhánh của sự kiện thì chỉ bán được hàng trong phiếu chuyển, tồn
+ * sự kiện ở chi nhánh của sự kiện thì chỉ bán được hàng nguồn (phiếu chuyển / hóa đơn), tồn
  * tính theo phiếu, QR trên phiếu in dùng tài khoản cố định. Máy chủ luôn kiểm
  * lại khi lưu; app kiểm trước để báo sớm.
  */
@@ -16,7 +16,7 @@ export interface EventStockRow {
   productId: number;
   productCode: string;
   productName: string;
-  /** SL nhận từ các phiếu chuyển. */
+  /** SL nguồn: nhận từ phiếu chuyển + SL hóa đơn nguồn. */
   received: number;
   sold: number;
   /** Đơn đặt hàng đang giữ. */
@@ -47,7 +47,7 @@ export function eventStockProblem(lines: CartLine[], stock: EventStock): string 
     else if (qty > row.remaining) over.push(`${label}: còn ${Math.max(0, row.remaining)}, đang bán ${qty}`);
   }
   const parts: string[] = [];
-  if (notIn.length) parts.push(`Không có trong phiếu chuyển của sự kiện: ${notIn.join(', ')}`);
+  if (notIn.length) parts.push(`Không có trong hàng nguồn của sự kiện (phiếu chuyển / hóa đơn): ${notIn.join(', ')}`);
   if (over.length) parts.push(`Vượt tồn phiếu sự kiện — ${over.join('; ')}`);
   return parts.length ? parts.join('. ') : null;
 }
@@ -57,5 +57,5 @@ export function eventBannerMessage(event: ActiveSalesEvent): string {
   const bank = event.bankAccount
     ? ` QR thanh toán: ${event.bankAccount.bankCode} ${event.bankAccount.accountNumber} — ${event.bankAccount.accountHolder}.`
     : '';
-  return `Chỉ bán hàng trong phiếu chuyển của sự kiện, tồn tính theo phiếu.${bank}`;
+  return `Chỉ bán hàng có trong hàng nguồn của sự kiện (phiếu chuyển / hóa đơn), tồn tính theo hàng nguồn.${bank}`;
 }
