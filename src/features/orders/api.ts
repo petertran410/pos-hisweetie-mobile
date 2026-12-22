@@ -467,27 +467,22 @@ export const updateInvoiceStatus = (id: number, status: number) => http.put<unkn
 /** Hủy hóa đơn; `cancelPayments` = hủy kèm phiếu thu. */
 export const cancelInvoice = (id: number, cancelPayments: boolean) => http.put<unknown>(`/invoices/${id}/cancel`, { cancelPayments });
 
-interface RawSlip {
-  cancelledAt?: string | null;
-  paymentMethod?: string | null;
-}
-
-/** Có phiếu đóng hàng (chưa hủy) thu tiền mặt. */
-export function hasActiveCashSlip(res: unknown): boolean {
-  const list = Array.isArray(res) ? res : ((res as { data?: unknown } | null)?.data ?? []);
-  return Array.isArray(list) && (list as RawSlip[]).some((s) => !!s && !s.cancelledAt && s.paymentMethod === 'cash');
+/** Kết quả `/invoices/:id/cash-packing-lock`: chỉ `locked: true` mới là khóa. */
+export function isCashLocked(res: unknown): boolean {
+  return (res as { locked?: unknown } | null)?.locked === true;
 }
 
 /**
- * Khóa thao tác hóa đơn khi đã có phiếu đóng hàng thu tiền mặt (giống web).
+ * Khóa thao tác hóa đơn khi đã có phiếu giao hàng thu tiền mặt chưa hủy (giống web).
+ * Hỏi qua API của hóa đơn nên chỉ cần quyền xem hóa đơn, không cần quyền Giao hàng.
  * Đang kiểm tra hoặc kiểm tra lỗi cũng tính là khóa. Admin không bị khóa.
  */
 export function useCashPackingLock(invoiceId: number, enabled: boolean): boolean {
   const q = useQuery({
-    queryKey: ['packing-slips', 'invoice', invoiceId],
+    queryKey: ['packing-slips', 'invoice-cash-lock', invoiceId],
     enabled: enabled && invoiceId > 0,
-    queryFn: () => http.get<unknown>('/packing-slips', { invoiceId, limit: 100 }),
-    select: hasActiveCashSlip,
+    queryFn: () => http.get<unknown>(`/invoices/${invoiceId}/cash-packing-lock`),
+    select: isCashLocked,
     staleTime: 30_000,
   });
   if (!enabled) return false;
