@@ -514,6 +514,12 @@ export default function PreviewScreen() {
           onRetry: noop,
         }}
         onSave={toView('gio-hang')}
+        onDuplicate={(patch) => {
+          const cart = useCart.getState();
+          cart.updateLine(lines[0].rowId, patch);
+          cart.duplicate(lines[0].rowId);
+          toView('gio-hang')();
+        }}
         onRemove={noop}
       />
     );

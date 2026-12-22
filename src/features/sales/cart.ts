@@ -57,6 +57,22 @@ export interface CartLine {
 /** Dòng hàng thường (không phải hàng lỗi/cận date/khuyến mãi): được cộng dồn khi thêm. */
 const isPlainLine = (l: CartLine) => !l.origin || (l.origin.conditionType === 'normal' && l.origin.lineType === 'normal');
 
+/**
+ * Dòng nhân bản (giống nút nhân bản dòng của web): SL 1, giữ giá, giảm giá,
+ * GTGT, loại hàng (bục rách / cận date), ghi chú để trống. Dòng mới không còn
+ * là quà tặng / mua ưu đãi của khuyến mãi.
+ */
+export function duplicateLine(line: CartLine, rowId: string): CartLine {
+  const { origin, ...rest } = line;
+  return {
+    ...rest,
+    rowId,
+    quantity: 1,
+    note: '',
+    ...(origin ? { origin: { ...origin, lineType: 'normal', promotionName: null } } : null),
+  };
+}
+
 export interface CustomerAddress {
   id: number;
   label?: string | null;
@@ -194,6 +210,8 @@ export interface CartActions {
   setQuantity: (rowId: string, quantity: number) => void;
   updateLine: (rowId: string, patch: Partial<Pick<CartLine, 'quantity' | 'price' | 'discount' | 'note' | 'lineVatRate'>>) => void;
   remove: (rowId: string) => void;
+  /** Nhân bản 1 dòng, chèn ngay dưới dòng gốc (xem `duplicateLine`). Trả rowId dòng mới. */
+  duplicate: (rowId: string) => string | null;
   /** Bỏ mọi dòng của 1 sản phẩm (màn chọn hàng hiện tổng SL của sản phẩm). */
   removeProduct: (productId: number) => void;
   setCustomer: (customer: SaleCustomer | null) => void;
@@ -245,6 +263,14 @@ export const createCartStore = () =>
         }),
       }),
     remove: (rowId) => set({ lines: get().lines.filter((l) => l.rowId !== rowId) }),
+    duplicate: (rowId) => {
+      const lines = get().lines;
+      const i = lines.findIndex((l) => l.rowId === rowId);
+      if (i < 0) return null;
+      const copy = duplicateLine(lines[i], newRowId());
+      set({ lines: [...lines.slice(0, i + 1), copy, ...lines.slice(i + 1)] });
+      return copy.rowId;
+    },
     removeProduct: (productId) => set({ lines: get().lines.filter((l) => l.product.id !== productId) }),
     setCustomer: (customer) => set({ customer, delivery: customer ? addressToDelivery(customer) : EMPTY_DELIVERY }),
     refreshCustomer: (customer) => {
