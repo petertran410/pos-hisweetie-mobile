@@ -53,6 +53,9 @@ export function StockText({
 }
 
 /** Nút xóa tròn riêng bên trái ô số lượng (luôn hiện, không phụ thuộc số lượng). */
+/** Nới vùng bấm của nút chữ nhỏ ("Sửa", "Nhân bản") cho dễ bấm bằng ngón tay. */
+const LINK_SLOP = { top: 10, bottom: 10, left: 8, right: 8 };
+
 function RemoveButton({ name, onPress }: { name: string; onPress: () => void }) {
   return (
     <PressableScale
@@ -231,6 +234,7 @@ export function LineRow({
   onPress,
   onChangeQty,
   onRemove,
+  onDuplicate,
   locked,
   eventStock,
 }: {
@@ -239,6 +243,8 @@ export function LineRow({
   onPress: () => void;
   onChangeQty: (n: number) => void;
   onRemove?: () => void;
+  /** Thêm 1 dòng cùng sản phẩm ngay dưới (giống nút nhân bản dòng của web). */
+  onDuplicate?: () => void;
   locked?: boolean;
   /** Bán hàng sự kiện: tồn phiếu còn lại và tổng SL đang bán của sản phẩm này. */
   eventStock?: { remaining: number; selling: number } | null;
@@ -249,57 +255,77 @@ export function LineRow({
   const tags = lineTags(line);
   return (
     <View style={styles.line}>
-      <PressableScale
-        onPress={locked ? undefined : onPress}
-        disabled={locked}
-        accessibilityLabel={locked ? line.product.name : `Sửa ${line.product.name}`}
-        scaleTo={0.985}
-        style={{ flex: 1, gap: 3 }}>
-        <Txt variant="body" weight="semibold" numberOfLines={2}>
-          {line.product.name}
-        </Txt>
-        {tags.length ? (
-          <View style={styles.tags}>
-            {tags.map((t) => (
-              <Pill key={t.label} label={t.label} tone={t.tone} />
-            ))}
-          </View>
-        ) : null}
-        <Txt variant="caption" color={C.muted} numeric>
-          {saved.discount > 0 ? (
-            <>
-              <Txt variant="caption" color={C.faint} style={styles.strike}>
-                {money(saved.price)}
-              </Txt>{' '}
-              {money(net)}
-            </>
-          ) : (
-            money(saved.price)
-          )}
-          {line.product.unit ? ` / ${line.product.unit}` : ''}
-        </Txt>
-        <LegacyPriceNote line={line} />
-        {eventStock ? (
-          <Txt
-            variant="caption"
-            weight={eventStock.selling > eventStock.remaining ? 'semibold' : undefined}
-            color={eventStock.selling > eventStock.remaining ? '#B91C1C' : C.muted}
-            numeric>
-            Tồn phiếu {qty(Math.max(0, eventStock.remaining))} · đang bán {qty(eventStock.selling)}
-            {eventStock.selling > eventStock.remaining ? ' — vượt tồn phiếu' : ''}
+      <View style={{ flex: 1, gap: 3 }}>
+        <PressableScale
+          onPress={locked ? undefined : onPress}
+          disabled={locked}
+          accessibilityLabel={locked ? line.product.name : `Sửa ${line.product.name}`}
+          scaleTo={0.985}
+          style={{ gap: 3 }}>
+          <Txt variant="body" weight="semibold" numberOfLines={2}>
+            {line.product.name}
           </Txt>
-        ) : null}
-        {line.note ? (
-          <Txt variant="caption" color={C.muted} numberOfLines={1}>
-            Ghi chú: {line.note}
+          {tags.length ? (
+            <View style={styles.tags}>
+              {tags.map((t) => (
+                <Pill key={t.label} label={t.label} tone={t.tone} />
+              ))}
+            </View>
+          ) : null}
+          <Txt variant="caption" color={C.muted} numeric>
+            {saved.discount > 0 ? (
+              <>
+                <Txt variant="caption" color={C.faint} style={styles.strike}>
+                  {money(saved.price)}
+                </Txt>{' '}
+                {money(net)}
+              </>
+            ) : (
+              money(saved.price)
+            )}
+            {line.product.unit ? ` / ${line.product.unit}` : ''}
           </Txt>
-        ) : null}
+          <LegacyPriceNote line={line} />
+          {eventStock ? (
+            <Txt
+              variant="caption"
+              weight={eventStock.selling > eventStock.remaining ? 'semibold' : undefined}
+              color={eventStock.selling > eventStock.remaining ? '#B91C1C' : C.muted}
+              numeric>
+              Tồn phiếu {qty(Math.max(0, eventStock.remaining))} · đang bán {qty(eventStock.selling)}
+              {eventStock.selling > eventStock.remaining ? ' — vượt tồn phiếu' : ''}
+            </Txt>
+          ) : null}
+          {line.note ? (
+            <Txt variant="caption" color={C.muted} numberOfLines={1}>
+              Ghi chú: {line.note}
+            </Txt>
+          ) : null}
+        </PressableScale>
         {locked ? null : (
-          <Txt variant="caption" weight="semibold" color={C.brand}>
-            Sửa
-          </Txt>
+          <View style={styles.lineActions}>
+            <PressableScale onPress={onPress} accessibilityLabel={`Sửa ${line.product.name}`} hitSlop={LINK_SLOP} scaleTo={0.94}>
+              <Txt variant="caption" weight="semibold" color={C.brand}>
+                Sửa
+              </Txt>
+            </PressableScale>
+            {onDuplicate ? (
+              <PressableScale
+                onPress={onDuplicate}
+                haptic="selection"
+                accessibilityLabel={`Nhân bản dòng ${line.product.name}`}
+                hitSlop={LINK_SLOP}
+                scaleTo={0.94}
+                style={styles.lineAction}>
+                <Icon name="copy" size={13} color={C.brand} strokeWidth={2.2} />
+                <Txt variant="caption" weight="semibold" color={C.brand}>
+                  Nhân bản
+                </Txt>
+              </PressableScale>
+            ) : null}
+          </View>
         )}
-      </PressableScale>
+      </View>
       <View style={{ alignItems: 'flex-end', gap: 8 }}>
         <Txt variant="body" weight="bold" numeric>
           {money(total)}
@@ -602,6 +628,9 @@ const styles = StyleSheet.create({
   line: { flexDirection: 'row', alignItems: 'flex-start', gap: 12, paddingHorizontal: 14, paddingVertical: 12 },
   // Nút xóa cách nút − 12pt để khó bấm nhầm.
   lineQty: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+  // "Sửa" và "Nhân bản" cách nhau đủ rộng để không bấm nhầm (vùng bấm nới thêm bằng LINK_SLOP).
+  lineActions: { flexDirection: 'row', alignItems: 'center', gap: 20, marginTop: 2 },
+  lineAction: { flexDirection: 'row', alignItems: 'center', gap: 4 },
   removeBtn: {
     width: 40,
     height: 40,
