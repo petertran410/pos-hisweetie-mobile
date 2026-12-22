@@ -2,6 +2,7 @@ import { describe, expect, it } from '@jest/globals';
 import {
   addressToDelivery,
   createCartStore,
+  duplicateLine,
   EMPTY_CART,
   refreshedCustomer,
   type CustomerAddress,
@@ -45,5 +46,78 @@ describe('refreshedCustomer', () => {
   it('đơn đã đổi sang khách khác hoặc chưa có khách: bỏ qua', () => {
     expect(refreshedCustomer({ customer: { ...lan, id: 8 }, delivery: EMPTY_CART.delivery }, moved)).toBeNull();
     expect(refreshedCustomer({ customer: null, delivery: EMPTY_CART.delivery }, moved)).toBeNull();
+  });
+});
+
+describe('duplicate (nhân bản dòng, giống web)', () => {
+  const tea: SaleProduct = { id: 1, code: 'TRA', name: 'Trà', basePrice: 50_000 };
+  const milk: SaleProduct = { id: 2, code: 'SUA', name: 'Sữa', basePrice: 30_000 };
+
+  it('thêm dòng cùng sản phẩm ngay dưới dòng gốc: SL 1, giữ giá + giảm giá, ghi chú trống', () => {
+    const store = createCartStore();
+    const s = store.getState();
+    s.add(tea, 50_000, 3);
+    s.add(milk, 30_000, 1); // giỏ: [Sữa, Trà]
+    const teaRow = store.getState().lines[1].rowId;
+    store.getState().updateLine(teaRow, { discount: 5_000, note: 'Khách dặn' });
+
+    const newRowId = store.getState().duplicate(teaRow);
+
+    const lines = store.getState().lines;
+    expect(lines.map((l) => l.product.id)).toEqual([milk.id, tea.id, tea.id]);
+    expect(lines[2]).toMatchObject({ rowId: newRowId, quantity: 1, price: 50_000, discount: 5_000, note: '' });
+    expect(newRowId).not.toBe(teaRow);
+    // Dòng gốc giữ nguyên.
+    expect(lines[1]).toMatchObject({ rowId: teaRow, quantity: 3, note: 'Khách dặn' });
+  });
+
+  it('chọn lại sản phẩm vẫn cộng vào dòng cũ, không đụng dòng đã nhân bản có ghi chú', () => {
+    const store = createCartStore();
+    store.getState().add(tea, 50_000, 1);
+    const first = store.getState().lines[0].rowId;
+    const second = store.getState().duplicate(first)!;
+    store.getState().updateLine(second, { note: 'Tặng' });
+    store.getState().add(tea, 50_000, 2);
+    const byRow = new Map(store.getState().lines.map((l) => [l.rowId, l.quantity]));
+    expect(byRow.get(first)).toBe(3);
+    expect(byRow.get(second)).toBe(1);
+  });
+
+  it('dòng lấy từ đơn: giữ loại hàng + GTGT, bỏ quà tặng / khuyến mãi', () => {
+    const copy = duplicateLine(
+      {
+        rowId: 'o5',
+        product: tea,
+        quantity: 4,
+        price: 0,
+        discount: 0,
+        note: 'KM',
+        lineVatRate: 5,
+        origin: {
+          conditionType: 'near_expiry',
+          soldExpiryDate: '2027-01-31',
+          quantityUnit: 'base',
+          conversionValueSnapshot: 1,
+          lineType: 'gift',
+          promotionName: 'Mua 10 tặng 1',
+        },
+      },
+      'x1',
+    );
+    expect(copy).toMatchObject({ rowId: 'x1', quantity: 1, note: '', lineVatRate: 5 });
+    expect(copy.origin).toEqual({
+      conditionType: 'near_expiry',
+      soldExpiryDate: '2027-01-31',
+      quantityUnit: 'base',
+      conversionValueSnapshot: 1,
+      lineType: 'normal',
+      promotionName: null,
+    });
+  });
+
+  it('dòng không còn trong giỏ: không làm gì', () => {
+    const store = createCartStore();
+    expect(store.getState().duplicate('khong-co')).toBeNull();
+    expect(store.getState().lines).toEqual([]);
   });
 });

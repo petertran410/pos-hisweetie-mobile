@@ -4,7 +4,7 @@ import { useSession } from '@/core/session';
 import { useState } from 'react';
 import { Alert, ScrollView, StyleSheet, View } from 'react-native';
 import { money, parseQty, percentInput, qty } from '@/core/format';
-import { Button, C, Card, ChipGroup, EmptyState, Icon, MoneyField, QtyField, SheetHeader, TextField, toneColors, Txt } from '@/ui';
+import { Button, C, Card, ChipGroup, EmptyState, Icon, MoneyField, QtyField, SheetHeader, TextField, toast, toneColors, Txt } from '@/ui';
 import { useProductDetail } from '../products/api';
 import { useLineStock, useProductPriceHistory, type StockCell } from './api';
 import type { CartLine } from './cart';
@@ -33,6 +33,7 @@ export function LineEditorView({
   onOpenProduct,
   image,
   onSave,
+  onDuplicate,
   onRemove,
 }: {
   line: CartLine;
@@ -46,6 +47,8 @@ export function LineEditorView({
   /** Ảnh thay khi dòng hàng chưa có ảnh (dòng lấy từ đơn / hóa đơn không kèm ảnh). */
   image?: string | null;
   onSave: (patch: Pick<CartLine, 'quantity' | 'price' | 'discount' | 'note' | 'lineVatRate'>) => void;
+  /** Lưu dòng đang sửa rồi thêm 1 dòng cùng sản phẩm ngay dưới (giống nút nhân bản dòng của web). */
+  onDuplicate?: (patch: Pick<CartLine, 'quantity' | 'price' | 'discount' | 'note' | 'lineVatRate'>) => void;
   onRemove: () => void;
 }) {
   const [quantity, setQuantity] = useState(line.quantity);
@@ -66,6 +69,7 @@ export function LineEditorView({
   const total = getLineTotal(draft);
   const savedDiscount = getSavedLinePrice(draft).discount;
   const unit = line.product.unit ? ` / ${line.product.unit}` : '';
+  const patch = () => ({ quantity, price, discount, note: note.trim(), lineVatRate });
 
   // Sửa giá bán (giống web): giá gõ đã gồm GTGT → đổi về giá chưa GTGT; thấp hơn
   // đơn giá thì ghi thành giảm giá, cao hơn thì đổi đơn giá.
@@ -86,7 +90,7 @@ export function LineEditorView({
         title="Sửa hàng"
         actionLabel="Xong"
         actionDisabled={!(quantity > 0)}
-        onAction={() => onSave({ quantity, price, discount, note: note.trim(), lineVatRate })}
+        onAction={() => onSave(patch())}
       />
       <ScrollView
         contentContainerStyle={styles.content}
@@ -210,6 +214,15 @@ export function LineEditorView({
           ) : null}
         </Card>
 
+        {onDuplicate ? (
+          <Button
+            title="Nhân bản dòng"
+            variant="outline"
+            icon="copy"
+            disabled={!(quantity > 0)}
+            onPress={() => onDuplicate(patch())}
+          />
+        ) : null}
         <Button title="Xóa khỏi giỏ" variant="danger" icon="trash" onPress={onRemove} />
       </ScrollView>
     </View>
@@ -250,6 +263,8 @@ export default function LineEditorScreen() {
 
   return (
     <LineEditorView
+      // Đổi sang dòng khác (sau khi nhân bản): dựng lại để ô nhập lấy số của dòng mới.
+      key={line.rowId}
       line={line}
       perms={perms}
       stock={perms.viewStock ? stock : undefined}
@@ -272,6 +287,15 @@ export default function LineEditorScreen() {
       onSave={(patch) => {
         store.getState().updateLine(line.rowId, patch);
         router.back();
+      }}
+      onDuplicate={(patch) => {
+        // Giữ thay đổi của dòng đang sửa, thêm dòng mới ngay dưới rồi mở luôn dòng mới để sửa.
+        const cart = store.getState();
+        cart.updateLine(line.rowId, patch);
+        const newRowId = cart.duplicate(line.rowId);
+        if (!newRowId) return;
+        router.setParams({ rowId: newRowId });
+        toast.success('Đã thêm dòng mới, đang sửa dòng mới');
       }}
       onRemove={() =>
         Alert.alert('Xóa khỏi giỏ?', line.product.name, [
