@@ -4,7 +4,7 @@ jest.mock('@/core/http', () => ({ http: {} }));
 jest.mock('@/core/session', () => ({ useSession: () => null }));
 
 // eslint-disable-next-line import/first
-import { hasActiveCashSlip, listQuery, toDocDetail, toDocRow } from '../api';
+import { isCashLocked, listQuery, toDocDetail, toDocRow } from '../api';
 // eslint-disable-next-line import/first
 import { groupByDay } from '../group';
 // eslint-disable-next-line import/first
@@ -332,12 +332,11 @@ describe('invoiceActions (giống web)', () => {
   });
 });
 
-describe('hasActiveCashSlip', () => {
-  it('chỉ tính phiếu chưa hủy, thu tiền mặt', () => {
-    expect(hasActiveCashSlip({ data: [{ paymentMethod: 'cash', cancelledAt: null }] })).toBe(true);
-    expect(hasActiveCashSlip({ data: [{ paymentMethod: 'cash', cancelledAt: '2026-11-01T00:00:00Z' }] })).toBe(false);
-    expect(hasActiveCashSlip({ data: [{ paymentMethod: 'transfer', cancelledAt: null }] })).toBe(false);
-    expect(hasActiveCashSlip([{ paymentMethod: 'cash' }])).toBe(true);
-    expect(hasActiveCashSlip(null)).toBe(false);
+describe('isCashLocked', () => {
+  it('chỉ khóa khi server trả locked: true', () => {
+    expect(isCashLocked({ locked: true })).toBe(true);
+    expect(isCashLocked({ locked: false })).toBe(false);
+    expect(isCashLocked({})).toBe(false);
+    expect(isCashLocked(null)).toBe(false);
   });
 });
