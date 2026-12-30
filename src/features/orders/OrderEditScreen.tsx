@@ -296,6 +296,7 @@ export function OrderEditView(p: OrderEditViewProps) {
                   }
                   onPress={() => p.onOpenLine(l.rowId)}
                   onChangeQty={(n) => cart.setQuantity(l.rowId, n)}
+                  onDuplicate={() => cart.duplicate(l.rowId)}
                   onRemove={() =>
                     Alert.alert(`Xóa khỏi ${noun}?`, l.product.name, [
                       { text: 'Hủy', style: 'cancel' },

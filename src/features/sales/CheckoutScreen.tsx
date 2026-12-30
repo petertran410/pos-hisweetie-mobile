@@ -442,6 +442,7 @@ export function CheckoutView(p: CheckoutViewProps) {
                     }
                     onPress={() => p.onOpenLine(l.rowId)}
                     onChangeQty={(n) => cart.setQuantity(l.rowId, n)}
+                    onDuplicate={() => cart.duplicate(l.rowId)}
                     onRemove={() =>
                       Alert.alert('Xóa khỏi giỏ?', l.product.name, [
                         { text: 'Hủy', style: 'cancel' },
